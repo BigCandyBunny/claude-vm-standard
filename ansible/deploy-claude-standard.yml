@@ -1,0 +1,51 @@
+---
+# Deploy the standard Claude Code kit to all VMs' ~/.claude/.
+# Run from the MacMini control node (the source of truth):
+#   cd ansible && ansible-playbook deploy-claude-standard.yml
+# Dry run:  add --check --diff      One host:  add --limit <host>
+# Requires the ansible.posix collection (for the synchronize module).
+- name: Deploy standard Claude Code config + skills to VMs
+  hosts: claude_vms
+  gather_facts: true
+  vars:
+    claude_home: "{{ ansible_user_dir }}/.claude"
+    # Sources live on the control node (MacMini); trailing slash = copy contents.
+    skill_src: "{{ lookup('env', 'HOME') }}/.claude/skills/code-challenge/"
+    agents_src: "{{ lookup('env', 'HOME') }}/.claude/agents/"
+  tasks:
+    - name: Ensure ~/.claude tree exists
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ claude_home }}"
+        - "{{ claude_home }}/skills"
+        - "{{ claude_home }}/agents"
+
+    - name: Install standard user-global CLAUDE.md
+      ansible.builtin.copy:
+        src: CLAUDE.md
+        dest: "{{ claude_home }}/CLAUDE.md"
+        mode: "0644"
+        backup: true
+
+    - name: Sync the code-challenge skill (mirror of the Mac)
+      ansible.posix.synchronize:
+        src: "{{ skill_src }}"
+        dest: "{{ claude_home }}/skills/code-challenge/"
+        delete: true
+        recursive: true
+        rsync_opts:
+          - "--exclude=__pycache__"
+          - "--exclude=.pytest_cache"
+
+    - name: Sync the challenge-* agents (additive; leaves other agents untouched)
+      ansible.posix.synchronize:
+        src: "{{ agents_src }}"
+        dest: "{{ claude_home }}/agents/"
+        recursive: true
+        rsync_opts:
+          - "--include=challenge-*.md"
+          - "--include=*/"
+          - "--exclude=*"
