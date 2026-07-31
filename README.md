@@ -79,9 +79,13 @@ zsh -lc 'command -v ruff pyright claude'
 Then in a scratch repo whose `CLAUDE.md` imports `@~/.claude/house/python.md`, `/memory` must list
 that module as loaded.
 
-## Known defect in the standard (not in this deployer)
-`settings.standard.json`'s `PostToolUse` hook reads `$CLAUDE_TOOL_FILE_PATH`, which Claude Code does
-not set — hook input arrives as JSON on **stdin** (`.tool_input.file_path`, the way `guard.py` reads
-it). The `ruff`/`pyright` autoformat therefore never runs, on the VMs *or on the laptop*. Verified
-2026-07-31 on both. Fix it in `claude-config` on the laptop so it flows through the one source, e.g.
-`f=$(jq -r '.tool_input.file_path // empty')`.
+## Hook contract — read stdin, not the environment
+Claude Code passes hook input as **JSON on stdin**; there is no `$CLAUDE_TOOL_*` environment
+variable. The `PostToolUse` autoformat therefore starts with
+`f=$(jq -r '.tool_input.file_path // empty')`, the same field `guard.py` reads. It read a
+nonexistent env var until 2026-07-31 and had been a silent no-op the whole time — if you add a hook,
+verify it against a live payload rather than assuming it fired.
+
+That hook is also why `ruff` and `pyright` are part of the deploy: without them on `PATH` the `case`
+body fails and the file is left unformatted, again silently. **The laptop itself has neither
+installed** — its hook is inert until they are; the VMs get them from this playbook.

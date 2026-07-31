@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_TOOL_FILE_PATH\"; case \"$f\" in *.py) ruff check --fix \"$f\" && ruff format \"$f\" && pyright \"$f\";; esac"
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.py) ruff check --fix \"$f\" && ruff format \"$f\" && pyright \"$f\";; esac"
           }
         ]
       }
