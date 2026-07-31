@@ -19,6 +19,11 @@
     golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
     npm_bin: "{{ ansible_user_dir }}/.npm-global/bin"
     uv_bin: "{{ ansible_user_dir }}/.local/bin/uv"
+    # The machine where the standard is authored. Deploying while it holds
+    # unpushed edits ships an older standard than the one you are looking at.
+    golden_author_host: bb-laptop
+    # Escape hatch for a deliberate deploy of an older state: -e allow_stale_source=true
+    allow_stale_source: false
 
   pre_tasks:
     - name: Stat the golden checkout on the control node
@@ -36,6 +41,91 @@
           {{ golden_src }} is not a claude-config checkout.
           Clone it first (see the header of this playbook).
       run_once: true
+
+    # ── Source freshness ─────────────────────────────────────────────────────
+    # Nothing else can tell that the checkout is stale: a deploy from an old
+    # commit succeeds and looks identical to a correct one. Fail instead.
+    - name: Fetch the golden checkout's remote
+      ansible.builtin.command:
+        cmd: git -C {{ golden_src }} fetch --quiet origin
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+    - name: Read the checkout's state
+      ansible.builtin.shell:
+        cmd: |
+          printf '%s %s %s' \
+            "$(git -C {{ golden_src }} rev-parse HEAD)" \
+            "$(git -C {{ golden_src }} rev-parse @{u})" \
+            "$(git -C {{ golden_src }} status --porcelain | wc -l | tr -d ' ')"
+      delegate_to: localhost
+      run_once: true
+      register: golden_state
+      changed_when: false
+      check_mode: false
+
+    - name: Assert the checkout is current with its remote and clean
+      ansible.builtin.assert:
+        that:
+          - golden_state.stdout.split()[0] == golden_state.stdout.split()[1]
+          - golden_state.stdout.split()[2] | int == 0
+        fail_msg: >-
+          {{ golden_src }} is not the standard as published: HEAD
+          {{ golden_state.stdout.split()[0][:7] }} vs origin
+          {{ golden_state.stdout.split()[1][:7] }},
+          {{ golden_state.stdout.split()[2] }} uncommitted file(s).
+          Run `git -C {{ golden_src }} pull`, or pass -e allow_stale_source=true
+          to deploy this state on purpose.
+      run_once: true
+      when: not allow_stale_source
+
+    # The checkout can match origin while the laptop holds unpushed work — that
+    # is the drift this playbook cannot otherwise see. Only enforceable when the
+    # laptop is up; when it is asleep, say so rather than pretending it passed.
+    - name: Ask the authoring machine whether it has unpushed work
+      ansible.builtin.command:
+        cmd: >-
+          ssh -o BatchMode=yes -o ConnectTimeout=5 {{ golden_author_host }}
+          'cd ~/.claude && git fetch --quiet origin && printf "%s %s %s"
+          "$(git rev-parse HEAD)" "$(git rev-parse @{u})"
+          "$(git status --porcelain | wc -l | tr -d " ")"'
+      delegate_to: localhost
+      run_once: true
+      register: author_state
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: not allow_stale_source
+
+    - name: Assert the authoring machine has pushed everything
+      ansible.builtin.assert:
+        that:
+          - author_state.stdout.split()[0] == author_state.stdout.split()[1]
+          - author_state.stdout.split()[2] | int == 0
+        fail_msg: >-
+          {{ golden_author_host }} has work that never reached GitHub
+          (HEAD {{ author_state.stdout.split()[0][:7] }} vs origin
+          {{ author_state.stdout.split()[1][:7] }},
+          {{ author_state.stdout.split()[2] }} uncommitted file(s)), so the VMs
+          would get an older standard than the laptop has. Commit and push there
+          first, then `git -C {{ golden_src }} pull`.
+      run_once: true
+      when:
+        - not allow_stale_source
+        - author_state.rc == 0
+
+    - name: Warn when the authoring machine could not be reached
+      ansible.builtin.debug:
+        msg: >-
+          {{ golden_author_host }} is unreachable — deploying {{ golden_src }} at
+          {{ golden_state.stdout.split()[0][:7] }} without confirming the laptop has
+          nothing newer.
+      run_once: true
+      when:
+        - not allow_stale_source
+        - author_state.rc | default(1) != 0
 
   tasks:
     # ── Preflight ────────────────────────────────────────────────────────────
@@ -160,6 +250,10 @@
         dest: "{{ claude_home }}/house/"
         delete: true
         recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
+        rsync_opts:
+          - "--checksum"
 
     - name: Mirror hooks/ (guard.py)
       ansible.posix.synchronize:
@@ -167,7 +261,10 @@
         dest: "{{ claude_home }}/hooks/"
         delete: true
         recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
         rsync_opts:
+          - "--checksum"
           - "--exclude=__pycache__"
 
     - name: Mirror the user-global skills/ (project-local skills untouched)
@@ -176,7 +273,10 @@
         dest: "{{ claude_home }}/skills/"
         delete: true
         recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
         rsync_opts:
+          - "--checksum"
           - "--exclude=__pycache__"
 
     - name: Sync agents/ additively (leaves each VM's own agents in place)
@@ -184,7 +284,10 @@
         src: "{{ golden_src }}/agents/"
         dest: "{{ claude_home }}/agents/"
         recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
         rsync_opts:
+          - "--checksum"
           - "--include=*/"
           - "--include=*.md"
           - "--exclude=*"
