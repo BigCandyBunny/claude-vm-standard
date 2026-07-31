@@ -87,5 +87,6 @@ nonexistent env var until 2026-07-31 and had been a silent no-op the whole time 
 verify it against a live payload rather than assuming it fired.
 
 That hook is also why `ruff` and `pyright` are part of the deploy: without them on `PATH` the `case`
-body fails and the file is left unformatted, again silently. **The laptop itself has neither
-installed** — its hook is inert until they are; the VMs get them from this playbook.
+body fails and the file is left unformatted, again silently. The laptop was missing both until
+2026-07-31 (`uv tool install ruff pyright` — it has no `npm`); the VMs get them from this playbook,
+via `npm` for pyright where `npm` exists.
