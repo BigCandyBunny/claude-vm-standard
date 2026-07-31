@@ -11,10 +11,17 @@ it deploys from a read-only checkout of it:
 
 ```
 laptop ~/.claude ──git push──▶ claude-config ──git pull──▶ MacMini checkout ──ansible──▶ VMs
+                                                                   │
+                                              preflight: is this actually what the laptop has?
 ```
 
 Nothing reads any machine's live `~/.claude` at deploy time. **Edit the standard on the laptop and
-push it**; the VMs get whatever `claude-config` says.
+push it**; the VMs get whatever `claude-config` says — and the preflight refuses to run when that is
+not the same thing (see below).
+
+It works in the other direction too: `~/.claude` **is** the repo, not a copy of one, so an edit made
+in the MacMini checkout and pushed lands on the laptop with `git -C ~/.claude pull`. The laptop is
+canonical by convention, not by mechanism.
 
 ## The three tiers
 
@@ -39,7 +46,8 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
   already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
-- Toolchain the standard depends on: `ruff` (via `uv tool install`), `pyright` (via `npm -g`), the
+- Toolchain the standard depends on: `ruff` and `pyright` (via `uv tool install`; `npm -g` into a
+  user prefix only where there is no `uv`, since a system npm needs root), the
   `pyright-lsp@claude-plugins-official` plugin, and a PATH line in `.profile`/`.zprofile`/`.zshrc`/
   `.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in whatever shell Claude Code spawns.
 
@@ -60,14 +68,45 @@ On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`. 
 these and fails loudly rather than installing a standard that cannot run.
 
 ## Use
-1. On the laptop: make the change in `~/.claude`, commit, push.
+1. On the laptop (`bb-laptop`): change `~/.claude`, **commit and push**. An edit that stays in the
+   working tree reaches no VM.
 2. On the MacMini: `git -C ~/Claude-Workspace/sources/claude-config pull`.
 3. From `ansible/`:
    - Dry run:  `ansible-playbook deploy-claude-standard.yml --check --diff`
    - Deploy:   `ansible-playbook deploy-claude-standard.yml`
    - One host: add `--limit vm-425`
 
-The run is idempotent — a second run reports `changed=0`.
+Steps 1–2 are what the preflight below enforces, so forgetting either is a failed play, not a quiet
+mis-deploy.
+
+The run is idempotent — a second run reports `changed=0`, and that means it. The syncs compare
+checksums with `times: false`, because a `git pull` rewrites every mtime and rsync would otherwise
+report a change over nothing.
+
+## Preflight — the deploy refuses a stale standard
+
+Deploying an out-of-date checkout succeeds and looks exactly like a correct deploy; nothing about the
+result says "this is last week's standard". So the play checks freshness first, once, on the control
+node, before any host is touched:
+
+| Check | On failure |
+| --- | --- |
+| Checkout behind `origin/master`, or dirty | **fails** — `git -C <checkout> pull` |
+| `bb-laptop` has unpushed commits or uncommitted files | **fails** — commit and push there, then pull |
+| `bb-laptop` unreachable | **warns**, names the commit being deployed, continues |
+
+The second check is the one no local state can answer: the checkout can match `origin` perfectly
+while the laptop holds the newer work. A sleeping laptop must not block a deploy, so that case is
+reported rather than treated as a pass.
+
+Deliberately deploying an older or local-only state:
+
+```
+ansible-playbook deploy-claude-standard.yml -e allow_stale_source=true
+```
+
+`golden_author_host` (default `bb-laptop`) names the authoring machine; it needs a working ssh alias
+on the control node.
 
 ## Verifying a host
 ```
@@ -89,4 +128,6 @@ verify it against a live payload rather than assuming it fired.
 That hook is also why `ruff` and `pyright` are part of the deploy: without them on `PATH` the `case`
 body fails and the file is left unformatted, again silently. The laptop was missing both until
 2026-07-31 (`uv tool install ruff pyright` — it has no `npm`); the VMs get them from this playbook,
-via `npm` for pyright where `npm` exists.
+via `uv` first because it installs under `~/.local` without root. Where the tools land is not
+uniform, which is why the PATH line covers `.profile`, `.zprofile`, `.zshrc` and `.bashrc`: zsh is
+the login shell on these hosts and reads none of the others when non-interactive.
