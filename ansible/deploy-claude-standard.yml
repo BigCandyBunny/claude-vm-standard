@@ -206,16 +206,22 @@
       failed_when: false
       changed_when: false
 
+    # Compare the parsed objects, not the text: Claude Code rewrites settings.json
+    # in its own key order on launch, and a text comparison would churn every run.
+    - name: Parse the current and the merged settings
+      ansible.builtin.set_fact:
+        vm_settings: >-
+          {{ (vm_settings_raw.content is defined)
+             | ternary(vm_settings_raw.content | default('e30=') | b64decode | from_json, {}) }}
+        standard_settings: "{{ lookup('file', 'files/settings.standard.json') | from_json }}"
+
     - name: Merge the standard into the VM's settings
       ansible.builtin.copy:
-        content: >-
-          {{ ((vm_settings_raw.content is defined)
-              | ternary(vm_settings_raw.content | default('e30=') | b64decode | from_json, {}))
-             | combine(lookup('file', 'files/settings.standard.json') | from_json, recursive=True)
-             | to_nice_json }}
+        content: "{{ vm_settings | combine(standard_settings, recursive=True) | to_nice_json }}"
         dest: "{{ claude_home }}/settings.json"
         mode: "0644"
         backup: true
+      when: (vm_settings | combine(standard_settings, recursive=True)) != vm_settings
 
     # ── The plugin referenced by enabledPlugins ─────────────────────────────
     # Use the path the probe actually found: the CLI is the native installer
