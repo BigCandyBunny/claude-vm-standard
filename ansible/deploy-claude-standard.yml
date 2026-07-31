@@ -70,10 +70,19 @@
           Found {{ tools }} / python {{ ansible_python_version }}.
 
     # ── Toolchain: the PostToolUse hook is only real if ruff+pyright exist ────
+    # Neither installer is guaranteed: the VMs vary (uv only, npm only, neither).
+    # Prefer npm for pyright where it exists, else uv's PyPI wrapper — the route the
+    # laptop uses, since it has no npm at all.
+    - name: Check for uv
+      ansible.builtin.stat:
+        path: "{{ uv_bin }}"
+      register: uv_stat
+
     - name: Install ruff via uv (PostToolUse hook dependency)
       ansible.builtin.command: "{{ uv_bin }} tool install ruff"
       when:
         - tools.ruff | length == 0
+        - uv_stat.stat.exists
         - not ansible_check_mode
       register: ruff_install
       changed_when: ruff_install.rc == 0
@@ -89,14 +98,25 @@
       register: pyright_install
       changed_when: pyright_install.rc == 0
 
-    - name: Warn when pyright cannot be installed
-      ansible.builtin.debug:
-        msg: >-
-          npm is absent on {{ inventory_hostname }} — pyright not installed; the PostToolUse
-          hook will no-op on .py edits until it is.
+    - name: Install pyright via uv where there is no npm
+      ansible.builtin.command: "{{ uv_bin }} tool install pyright"
       when:
         - tools.pyright | length == 0
         - tools.npm | length == 0
+        - uv_stat.stat.exists
+        - not ansible_check_mode
+      register: pyright_uv_install
+      changed_when: pyright_uv_install.rc == 0
+
+    - name: Warn when the hook's tooling cannot be installed
+      ansible.builtin.debug:
+        msg: >-
+          Neither uv nor npm on {{ inventory_hostname }} — ruff/pyright not installed, so the
+          PostToolUse hook will silently no-op on .py edits. Install uv, then re-run.
+      when:
+        - not uv_stat.stat.exists
+        - tools.npm | length == 0
+        - (tools.ruff | length == 0) or (tools.pyright | length == 0)
 
     # The hooks call `ruff`/`pyright` by bare name, so both tool dirs must resolve in
     # whatever shell Claude Code spawns. zsh (the login shell here) reads neither
