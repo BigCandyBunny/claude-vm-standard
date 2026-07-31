@@ -87,26 +87,29 @@
       register: ruff_install
       changed_when: ruff_install.rc == 0
 
-    - name: Install pyright via npm (PostToolUse hook dependency)
-      ansible.builtin.command: npm install -g pyright
-      environment:
-        PATH: "{{ npm_bin }}:{{ ansible_env.PATH }}"
-      when:
-        - tools.pyright | length == 0
-        - tools.npm | length > 0
-        - not ansible_check_mode
-      register: pyright_install
-      changed_when: pyright_install.rc == 0
-
-    - name: Install pyright via uv where there is no npm
+    # uv first: it installs into ~/.local/bin without root. A system npm whose
+    # prefix is /usr/lib (vm-428) would need sudo, so npm is the fallback and is
+    # pinned to a user prefix when it is used at all.
+    - name: Install pyright via uv (PostToolUse hook dependency)
       ansible.builtin.command: "{{ uv_bin }} tool install pyright"
       when:
         - tools.pyright | length == 0
-        - tools.npm | length == 0
         - uv_stat.stat.exists
         - not ansible_check_mode
       register: pyright_uv_install
       changed_when: pyright_uv_install.rc == 0
+
+    - name: Install pyright via npm where there is no uv
+      ansible.builtin.command: npm install -g --prefix {{ ansible_user_dir }}/.npm-global pyright
+      environment:
+        PATH: "{{ npm_bin }}:{{ ansible_env.PATH }}"
+      when:
+        - tools.pyright | length == 0
+        - not uv_stat.stat.exists
+        - tools.npm | length > 0
+        - not ansible_check_mode
+      register: pyright_install
+      changed_when: pyright_install.rc == 0
 
     - name: Warn when the hook's tooling cannot be installed
       ansible.builtin.debug:
@@ -215,8 +218,10 @@
         backup: true
 
     # ── The plugin referenced by enabledPlugins ─────────────────────────────
+    # Use the path the probe actually found: the CLI is the native installer
+    # (~/.local/bin/claude) on most hosts and the npm package on others.
     - name: List installed plugins
-      ansible.builtin.command: "{{ npm_bin }}/claude plugin list"
+      ansible.builtin.command: "{{ tools.claude }} plugin list"
       register: plugin_list
       changed_when: false
       failed_when: false
@@ -224,14 +229,14 @@
       when: tools.claude | length > 0
 
     - name: Install pyright-lsp so enabledPlugins resolves
-      ansible.builtin.command: "{{ npm_bin }}/claude plugin install pyright-lsp@claude-plugins-official"
+      ansible.builtin.command: "{{ tools.claude }} plugin install pyright-lsp@claude-plugins-official"
       when:
         - plugin_list is not skipped
         - "'pyright-lsp' not in (plugin_list.stdout | default(''))"
         - not ansible_check_mode
       register: plugin_install
-      changed_when: plugin_install.rc == 0
-      failed_when: false
+      changed_when: "'nstall' in (plugin_install.stdout | default('')) and plugin_install.rc == 0"
+      failed_when: plugin_install.rc != 0
 
     - name: Warn when the claude CLI could not be found
       ansible.builtin.debug:
