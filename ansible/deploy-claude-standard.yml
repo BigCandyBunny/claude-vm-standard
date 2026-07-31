@@ -1,51 +1,221 @@
 ---
-# Deploy the standard Claude Code kit to all VMs' ~/.claude/.
-# Run from the MacMini control node (the source of truth):
-#   cd ansible && ansible-playbook deploy-claude-standard.yml
-# Dry run:  add --check --diff      One host:  add --limit <host>
-# Requires the ansible.posix collection (for the synchronize module).
-- name: Deploy standard Claude Code config + skills to VMs
+# Deploy the golden Claude Code standard to the VMs' ~/.claude/.
+#
+# Source of truth is the laptop's own ~/.claude, versioned as the `claude-config`
+# repo. The control node (MacMini) keeps a read-only checkout of it:
+#
+#   git clone git@github.com:BigCandyBunny/claude-config.git \
+#       ~/Claude-Workspace/sources/claude-config
+#
+# Deploy:   cd ansible && ansible-playbook deploy-claude-standard.yml
+# Dry run:  add --check --diff        One host:  add --limit vm-425
+# Requires the ansible.posix collection (synchronize).
+- name: Deploy standard Claude Code config + house modules + hooks to VMs
   hosts: claude_vms
   gather_facts: true
   vars:
     claude_home: "{{ ansible_user_dir }}/.claude"
-    # Sources live on the control node (MacMini); trailing slash = copy contents.
-    skill_src: "{{ lookup('env', 'HOME') }}/.claude/skills/code-challenge/"
-    agents_src: "{{ lookup('env', 'HOME') }}/.claude/agents/"
+    # Read-only checkout of git@github.com:BigCandyBunny/claude-config.git on the control node.
+    golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
+    npm_bin: "{{ ansible_user_dir }}/.npm-global/bin"
+    uv_bin: "{{ ansible_user_dir }}/.local/bin/uv"
+
+  pre_tasks:
+    - name: Stat the golden checkout on the control node
+      ansible.builtin.stat:
+        path: "{{ golden_src }}/CLAUDE.md"
+      delegate_to: localhost
+      run_once: true
+      register: golden_stat
+      changed_when: false
+
+    - name: Assert the golden checkout exists
+      ansible.builtin.assert:
+        that: golden_stat.stat.exists
+        fail_msg: >-
+          {{ golden_src }} is not a claude-config checkout.
+          Clone it first (see the header of this playbook).
+      run_once: true
+
   tasks:
-    - name: Ensure ~/.claude tree exists
+    # ── Preflight ────────────────────────────────────────────────────────────
+    - name: Locate the required and optional tooling
+      ansible.builtin.shell: "command -v {{ item }} || true"
+      args:
+        executable: /bin/bash
+      environment:
+        PATH: "{{ npm_bin }}:{{ ansible_user_dir }}/.local/bin:{{ ansible_env.PATH }}"
+      loop: [python3, jq, git, rsync, npm, ruff, pyright, claude]
+      register: tool_probe
+      changed_when: false
+      check_mode: false
+
+    - name: Index the probe results
+      ansible.builtin.set_fact:
+        tools: >-
+          {{ dict(tool_probe.results | map(attribute='item')
+                  | zip(tool_probe.results | map(attribute='stdout') | map('trim'))) }}
+
+    - name: Assert the hard prerequisites are present
+      ansible.builtin.assert:
+        that:
+          - tools.python3 | length > 0
+          - tools.jq | length > 0
+          - tools.git | length > 0
+          - tools.rsync | length > 0
+          - ansible_python_version is version('3.11', '>=')
+        fail_msg: >-
+          Missing prerequisite on {{ inventory_hostname }}: python3>=3.11 (guard.py needs
+          tomllib), jq (statusline), git and rsync are all required.
+          Found {{ tools }} / python {{ ansible_python_version }}.
+
+    # ── Toolchain: the PostToolUse hook is only real if ruff+pyright exist ────
+    - name: Install ruff via uv (PostToolUse hook dependency)
+      ansible.builtin.command: "{{ uv_bin }} tool install ruff"
+      when:
+        - tools.ruff | length == 0
+        - not ansible_check_mode
+      register: ruff_install
+      changed_when: ruff_install.rc == 0
+
+    - name: Install pyright via npm (PostToolUse hook dependency)
+      ansible.builtin.command: npm install -g pyright
+      environment:
+        PATH: "{{ npm_bin }}:{{ ansible_env.PATH }}"
+      when:
+        - tools.pyright | length == 0
+        - tools.npm | length > 0
+        - not ansible_check_mode
+      register: pyright_install
+      changed_when: pyright_install.rc == 0
+
+    - name: Warn when pyright cannot be installed
+      ansible.builtin.debug:
+        msg: >-
+          npm is absent on {{ inventory_hostname }} — pyright not installed; the PostToolUse
+          hook will no-op on .py edits until it is.
+      when:
+        - tools.pyright | length == 0
+        - tools.npm | length == 0
+
+    # The hooks call `ruff`/`pyright` by bare name, so both tool dirs must resolve in
+    # whatever shell Claude Code spawns. zsh (the login shell here) reads neither
+    # ~/.profile nor ~/.zshrc when non-interactive — hence all three files.
+    - name: Put the user tool dirs on the PATH for every shell flavour
+      ansible.builtin.lineinfile:
+        path: "{{ ansible_user_dir }}/{{ item }}"
+        line: 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"'
+        regexp: '^export PATH="\$HOME/\.local/bin:\$HOME/\.npm-global/bin'
+        create: true
+        mode: "0644"
+      loop: [.profile, .zprofile, .zshrc, .bashrc]
+
+    # ── The standard itself ──────────────────────────────────────────────────
+    - name: Ensure the ~/.claude tree exists
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
       loop:
         - "{{ claude_home }}"
+        - "{{ claude_home }}/house"
+        - "{{ claude_home }}/hooks"
         - "{{ claude_home }}/skills"
         - "{{ claude_home }}/agents"
 
-    - name: Install standard user-global CLAUDE.md
+    - name: Tier 0 — user-global CLAUDE.md
       ansible.builtin.copy:
-        src: CLAUDE.md
+        src: "{{ golden_src }}/CLAUDE.md"
         dest: "{{ claude_home }}/CLAUDE.md"
         mode: "0644"
         backup: true
 
-    - name: Sync the code-challenge skill (mirror of the Mac)
+    # This is the fix that makes `@~/.claude/house/*.md` imports resolve at all.
+    - name: Tier 1 — mirror house/ (removals propagate)
       ansible.posix.synchronize:
-        src: "{{ skill_src }}"
-        dest: "{{ claude_home }}/skills/code-challenge/"
+        src: "{{ golden_src }}/house/"
+        dest: "{{ claude_home }}/house/"
+        delete: true
+        recursive: true
+
+    - name: Mirror hooks/ (guard.py)
+      ansible.posix.synchronize:
+        src: "{{ golden_src }}/hooks/"
+        dest: "{{ claude_home }}/hooks/"
         delete: true
         recursive: true
         rsync_opts:
           - "--exclude=__pycache__"
-          - "--exclude=.pytest_cache"
 
-    - name: Sync the challenge-* agents (additive; leaves other agents untouched)
+    - name: Mirror the user-global skills/ (project-local skills untouched)
       ansible.posix.synchronize:
-        src: "{{ agents_src }}"
+        src: "{{ golden_src }}/skills/"
+        dest: "{{ claude_home }}/skills/"
+        delete: true
+        recursive: true
+        rsync_opts:
+          - "--exclude=__pycache__"
+
+    - name: Sync agents/ additively (leaves each VM's own agents in place)
+      ansible.posix.synchronize:
+        src: "{{ golden_src }}/agents/"
         dest: "{{ claude_home }}/agents/"
         recursive: true
         rsync_opts:
-          - "--include=challenge-*.md"
           - "--include=*/"
+          - "--include=*.md"
           - "--exclude=*"
+
+    - name: Install the statusline script
+      ansible.builtin.copy:
+        src: "{{ golden_src }}/statusline-command.sh"
+        dest: "{{ claude_home }}/statusline-command.sh"
+        mode: "0755"
+        backup: true
+
+    # ── settings.json: merge the shared keys, keep every local one ───────────
+    # settings.standard.json deliberately omits permissions/theme/tui/notifications —
+    # auto-approve is a per-machine security choice and must not be pushed.
+    - name: Read the VM's existing settings.json
+      ansible.builtin.slurp:
+        src: "{{ claude_home }}/settings.json"
+      register: vm_settings_raw
+      failed_when: false
+      changed_when: false
+
+    - name: Merge the standard into the VM's settings
+      ansible.builtin.copy:
+        content: >-
+          {{ ((vm_settings_raw.content is defined)
+              | ternary(vm_settings_raw.content | default('e30=') | b64decode | from_json, {}))
+             | combine(lookup('file', 'files/settings.standard.json') | from_json, recursive=True)
+             | to_nice_json }}
+        dest: "{{ claude_home }}/settings.json"
+        mode: "0644"
+        backup: true
+
+    # ── The plugin referenced by enabledPlugins ─────────────────────────────
+    - name: List installed plugins
+      ansible.builtin.command: "{{ npm_bin }}/claude plugin list"
+      register: plugin_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: tools.claude | length > 0
+
+    - name: Install pyright-lsp so enabledPlugins resolves
+      ansible.builtin.command: "{{ npm_bin }}/claude plugin install pyright-lsp@claude-plugins-official"
+      when:
+        - plugin_list is not skipped
+        - "'pyright-lsp' not in (plugin_list.stdout | default(''))"
+        - not ansible_check_mode
+      register: plugin_install
+      changed_when: plugin_install.rc == 0
+      failed_when: false
+
+    - name: Warn when the claude CLI could not be found
+      ansible.builtin.debug:
+        msg: >-
+          claude CLI not found on {{ inventory_hostname }}; skipped the pyright-lsp plugin
+          install. Install Claude Code, then re-run.
+      when: plugin_list is skipped
