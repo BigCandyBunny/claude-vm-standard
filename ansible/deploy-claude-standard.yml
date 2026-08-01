@@ -18,7 +18,6 @@
     # Read-only checkout of git@github.com:BigCandyBunny/claude-config.git on the control node.
     golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
     npm_bin: "{{ ansible_user_dir }}/.npm-global/bin"
-    uv_bin: "{{ ansible_user_dir }}/.local/bin/uv"
     # The machine where the standard is authored. Deploying while it holds
     # unpushed edits ships an older standard than the one you are looking at.
     golden_author_host: bb-laptop
@@ -135,7 +134,7 @@
         executable: /bin/bash
       environment:
         PATH: "{{ npm_bin }}:{{ ansible_user_dir }}/.local/bin:{{ ansible_env.PATH }}"
-      loop: [python3, jq, git, rsync, npm, ruff, pyright, claude]
+      loop: [python3, jq, git, rsync, ruff, pyright, claude]
       register: tool_probe
       changed_when: false
       check_mode: false
@@ -146,6 +145,11 @@
           {{ dict(tool_probe.results | map(attribute='item')
                   | zip(tool_probe.results | map(attribute='stdout') | map('trim'))) }}
 
+    # ruff and pyright are prerequisites, not something this playbook installs.
+    # Proxmox template 8003 bakes them (with the ~/.zprofile PATH line that makes
+    # them resolve in a login zsh), so their absence means the host predates the
+    # template. Fail loudly: without them the PostToolUse hook silently no-ops on
+    # .py edits, which is exactly the defect class the 2026-07-31 migration found.
     - name: Assert the hard prerequisites are present
       ansible.builtin.assert:
         that:
@@ -153,63 +157,15 @@
           - tools.jq | length > 0
           - tools.git | length > 0
           - tools.rsync | length > 0
+          - tools.ruff | length > 0
+          - tools.pyright | length > 0
           - ansible_python_version is version('3.11', '>=')
         fail_msg: >-
           Missing prerequisite on {{ inventory_hostname }}: python3>=3.11 (guard.py needs
-          tomllib), jq (statusline), git and rsync are all required.
+          tomllib), jq (statusline), git and rsync are all required, and ruff+pyright back
+          the PostToolUse hook. Rebuild the host from Proxmox template 8003, or install the
+          gap by hand (`uv tool install ruff pyright`) and re-run.
           Found {{ tools }} / python {{ ansible_python_version }}.
-
-    # ── Toolchain: the PostToolUse hook is only real if ruff+pyright exist ────
-    # Neither installer is guaranteed: the VMs vary (uv only, npm only, neither).
-    # Prefer npm for pyright where it exists, else uv's PyPI wrapper — the route the
-    # laptop uses, since it has no npm at all.
-    - name: Check for uv
-      ansible.builtin.stat:
-        path: "{{ uv_bin }}"
-      register: uv_stat
-
-    - name: Install ruff via uv (PostToolUse hook dependency)
-      ansible.builtin.command: "{{ uv_bin }} tool install ruff"
-      when:
-        - tools.ruff | length == 0
-        - uv_stat.stat.exists
-        - not ansible_check_mode
-      register: ruff_install
-      changed_when: ruff_install.rc == 0
-
-    # uv first: it installs into ~/.local/bin without root. A system npm whose
-    # prefix is /usr/lib (vm-428) would need sudo, so npm is the fallback and is
-    # pinned to a user prefix when it is used at all.
-    - name: Install pyright via uv (PostToolUse hook dependency)
-      ansible.builtin.command: "{{ uv_bin }} tool install pyright"
-      when:
-        - tools.pyright | length == 0
-        - uv_stat.stat.exists
-        - not ansible_check_mode
-      register: pyright_uv_install
-      changed_when: pyright_uv_install.rc == 0
-
-    - name: Install pyright via npm where there is no uv
-      ansible.builtin.command: npm install -g --prefix {{ ansible_user_dir }}/.npm-global pyright
-      environment:
-        PATH: "{{ npm_bin }}:{{ ansible_env.PATH }}"
-      when:
-        - tools.pyright | length == 0
-        - not uv_stat.stat.exists
-        - tools.npm | length > 0
-        - not ansible_check_mode
-      register: pyright_install
-      changed_when: pyright_install.rc == 0
-
-    - name: Warn when the hook's tooling cannot be installed
-      ansible.builtin.debug:
-        msg: >-
-          Neither uv nor npm on {{ inventory_hostname }} — ruff/pyright not installed, so the
-          PostToolUse hook will silently no-op on .py edits. Install uv, then re-run.
-      when:
-        - not uv_stat.stat.exists
-        - tools.npm | length == 0
-        - (tools.ruff | length == 0) or (tools.pyright | length == 0)
 
     # The hooks call `ruff`/`pyright` by bare name, so both tool dirs must resolve in
     # whatever shell Claude Code spawns. zsh (the login shell here) reads neither

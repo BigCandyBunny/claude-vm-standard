@@ -46,10 +46,12 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
   already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
-- Toolchain the standard depends on: `ruff` and `pyright` (via `uv tool install`; `npm -g` into a
-  user prefix only where there is no `uv`, since a system npm needs root), the
-  `pyright-lsp@claude-plugins-official` plugin, and a PATH line in `.profile`/`.zprofile`/`.zshrc`/
-  `.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in whatever shell Claude Code spawns.
+- The `pyright-lsp@claude-plugins-official` plugin, and a PATH line in
+  `.profile`/`.zprofile`/`.zshrc`/`.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in
+  whatever shell Claude Code spawns.
+
+`ruff` and `pyright` are **no longer installed here** — they are prerequisites, asserted like the
+others. Proxmox template 8003 bakes them; see "Prerequisites" below.
 
 ## What it deliberately does **not** deploy
 - **`permissions`** — the laptop runs `defaultMode: "auto"`; auto-approve is a per-machine security
@@ -64,8 +66,14 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   `git clone git@github.com:BigCandyBunny/claude-config.git ~/Claude-Workspace/sources/claude-config`
 - SSH access to each VM as the user that owns `~/.claude` there.
 
-On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`. The playbook asserts
-these and fails loudly rather than installing a standard that cannot run.
+On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`, `ruff`, `pyright`.
+The playbook asserts these and fails loudly rather than installing a standard that cannot run.
+
+Clone VMs from **Proxmox template 8003** (`ubuntu-24.04-golden`), which bakes all of them plus the
+`~/.zprofile` PATH line. A host that fails this assert predates the template; either rebuild it from
+8003 or `uv tool install ruff pyright` by hand. The playbook used to install the toolchain itself,
+through a ladder of `uv`-else-`npm`-else-warn guards written for five VMs with five different
+substrates — that ladder is gone, because the template removed the class of problem.
 
 ## Use
 1. On the laptop (`bb-laptop`): change `~/.claude`, **commit and push**. An edit that stays in the
@@ -125,9 +133,10 @@ variable. The `PostToolUse` autoformat therefore starts with
 nonexistent env var until 2026-07-31 and had been a silent no-op the whole time — if you add a hook,
 verify it against a live payload rather than assuming it fired.
 
-That hook is also why `ruff` and `pyright` are part of the deploy: without them on `PATH` the `case`
-body fails and the file is left unformatted, again silently. The laptop was missing both until
-2026-07-31 (`uv tool install ruff pyright` — it has no `npm`); the VMs get them from this playbook,
-via `uv` first because it installs under `~/.local` without root. Where the tools land is not
-uniform, which is why the PATH line covers `.profile`, `.zprofile`, `.zshrc` and `.bashrc`: zsh is
-the login shell on these hosts and reads none of the others when non-interactive.
+That hook is also why `ruff` and `pyright` are asserted rather than optional: without them on `PATH`
+the `case` body fails and the file is left unformatted, again silently. A missing formatter must be
+a failed play, not a warning. The laptop was missing both until 2026-07-31 (`uv tool install ruff
+pyright` — it has no `npm`); the VMs now get them from Proxmox template 8003. Where the tools land is
+not uniform — `vm-425` still resolves pyright from `~/.npm-global/bin` — which is why the PATH line
+covers `.profile`, `.zprofile`, `.zshrc` and `.bashrc`: zsh is the login shell on these hosts and
+reads none of the others when non-interactive.
