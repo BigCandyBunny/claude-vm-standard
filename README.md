@@ -105,6 +105,52 @@ is asked for, not recorded.
 Tests: `python3 -m pytest ansible/tests/test_proxmox_tag.py` (13 tests, pure functions only; the
 HTTP call is exercised for real by `ansible-inventory --list`).
 
+## Monthly updates
+
+```
+cd ansible && ansible-playbook update.yml          # patch the Linux estate
+ansible-playbook update.yml --check                # dry run
+```
+
+Patching is **Ansible's** job, not OpenTofu's — Tofu owns existence and shape, and putting runtime
+state in it gives two sources of truth for one machine. Tofu contributes the inventory groups and,
+via template 8003, the guest agent.
+
+The problem this solves is not out-of-date Ubuntu. Every VM is already on 24.04.4 LTS with
+`unattended-upgrades` enabled and zero security updates pending — that part works. What nothing did
+was **reboot**: on 2026-08-01, `.28`, `.29` and `.23` had `/var/run/reboot-required` set with uptimes
+of six to ten weeks. Kernel and libc patches installed, the old code still running, and `apt`
+reporting nothing outstanding.
+
+`dvlp` hosts reboot automatically when required. `prod` hosts (`vm-225` ai/Hermes, `vm-229`,
+`vm-230`) are **reported, never rebooted unattended** — restart those in a window you choose. Hosts
+run one at a time so the estate is never all down.
+
+The run always completes and always reports. A host that errors is recorded, not failed: with
+`serial: 1` a failed host is 100% of its batch and Ansible ends the play, which once left five hosts
+silently unpatched. Every host lands in exactly one bucket — patched, rebooted, reboot-still-needed,
+errored, or never-reached.
+
+Once every host can be patched unattended, schedule it:
+
+```
+0 5 1 * *  cd ~/Claude-Workspace/projects/claude-vm-standard/ansible && ansible-playbook update.yml
+```
+
+### Inventory groups
+
+`inventory/proxmox_tag.py` emits four groups, all derived from Proxmox rather than a file:
+
+| Group | Source | Used by |
+| --- | --- | --- |
+| `claude_vms` | the `claude_vms` tag | `deploy-claude-standard.yml`, `verify.yml` |
+| `linux_vms` | running, non-template guests with `ostype: l26` | `update.yml` |
+| `prod` / `dvlp` | the VMID range — 2xx/3xx prod, 4xx dvlp | reboot policy |
+
+Class comes from the VMID range, not the description prefix, because descriptions rot: `vm-420` and
+`vm-421` still read `temp-nfs-ubuntu206`, inherited from template 8001 and never updated. An
+unrecognised VMID is classed `other` and therefore never auto-rebooted.
+
 ## Use
 1. On the laptop (`bb-laptop`): change `~/.claude`, **commit and push**. An edit that stays in the
    working tree reaches no VM.

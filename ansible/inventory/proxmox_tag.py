@@ -92,28 +92,93 @@ def hosts_with_tag(vms: list[dict[str, Any]], tag: str) -> list[dict[str, Any]]:
     return selected
 
 
-def build_inventory(addresses: dict[int, str]) -> dict[str, Any]:
+def environment_of(vmid: int) -> str:
+    """Class from the VMID range: 2xx/3xx prod, 4xx dvlp.
+
+    Deliberately not from the description prefix — descriptions rot. 420 and 421
+    still read `temp-nfs-ubuntu206`, inherited from template 8001 and never
+    updated. The leading digit is structural, and `ai` was renumbered 425 -> 225
+    on 2026-08-01 precisely so this would be true of it.
+
+    Anything unrecognised returns "other" rather than defaulting to dvlp: the
+    dvlp group is the one that gets rebooted unattended, so an unknown VMID must
+    fall outside it, not into it.
+    """
+    if 200 <= vmid < 400:
+        return "prod"
+    if 400 <= vmid < 500:
+        return "dvlp"
+    return "other"
+
+
+def linux_guests(vms: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Running, non-template, Linux guests — everything apt can be run against.
+
+    Stopped guests are excluded: they cannot be patched, and listing them makes
+    every run report unreachable hosts, which trains people to ignore the output.
+    """
+    return [
+        vm
+        for vm in vms
+        if vm.get("ostype") == "l26"
+        and not vm.get("template")
+        and vm.get("status", "running") == "running"
+    ]
+
+
+def build_inventory(
+    addresses: dict[int, str],
+    claude_vmids: set[int] | None = None,
+    linux_vmids: set[int] | None = None,
+    addresses_all: dict[int, str] | None = None,
+) -> dict[str, Any]:
     """Shape the result into Ansible's dynamic-inventory script schema.
 
     Host names stay `vm-<VMID>`, matching what the playbooks and their `--limit`
     invocations already use.
+
+    Groups:
+      claude_vms  carries the Claude standard (tag-derived)
+      linux_vms   every running Linux guest — what the monthly update targets
+      prod/dvlp   class, from the VMID range; the update playbook reboots only
+                  dvlp unattended
     """
-    names = {vmid: f"vm-{vmid}" for vmid in sorted(addresses)}
-    return {
+    claude_vmids = {
+        int(v) for v in (claude_vmids if claude_vmids is not None else addresses)
+    }
+    all_addr = dict(addresses_all if addresses_all is not None else addresses)
+    all_addr.update(addresses)
+    linux_vmids = {
+        int(v) for v in (linux_vmids if linux_vmids is not None else claude_vmids)
+    }
+
+    def name(vmid: int) -> str:
+        return f"vm-{vmid}"
+
+    def group(vmids: set[int]) -> dict[str, Any]:
+        return {"hosts": [name(v) for v in sorted(vmids)]}
+
+    inventory: dict[str, Any] = {
         TAG: {
-            "hosts": [names[v] for v in sorted(addresses)],
+            **group(claude_vmids),
             "vars": {"ansible_python_interpreter": "/usr/bin/python3"},
         },
-        "_meta": {
-            "hostvars": {
-                names[vmid]: {
-                    "ansible_host": addresses[vmid],
-                    "ansible_user": ANSIBLE_USER,
-                }
-                for vmid in sorted(addresses)
-            }
+        "linux_vms": {
+            **group(linux_vmids),
+            "vars": {"ansible_python_interpreter": "/usr/bin/python3"},
         },
     }
+    for env in ("prod", "dvlp"):
+        inventory[env] = group({v for v in linux_vmids if environment_of(v) == env})
+
+    inventory["_meta"] = {
+        "hostvars": {
+            name(vmid): {"ansible_host": all_addr[vmid], "ansible_user": ANSIBLE_USER}
+            for vmid in sorted(claude_vmids | linux_vmids)
+            if vmid in all_addr
+        }
+    }
+    return inventory
 
 
 def _token() -> str:
@@ -140,7 +205,19 @@ def _get(path: str) -> Any:
 
 
 def fetch_inventory() -> dict[str, Any]:
-    tagged = hosts_with_tag(_get(f"/nodes/{NODE}/qemu"), TAG)
+    guests = _get(f"/nodes/{NODE}/qemu")
+    tagged = hosts_with_tag(guests, TAG)
+
+    # The list endpoint carries status and tags but NOT ostype — that lives only
+    # in the per-VM config. Enrich before classifying, or linux_guests() filters
+    # on a key that is never present and every group comes back empty.
+    configs = {
+        vm["vmid"]: _get(f"/nodes/{NODE}/qemu/{vm['vmid']}/config")
+        for vm in guests
+        if not vm.get("template")
+    }
+    enriched = [{**vm, **configs.get(vm["vmid"], {})} for vm in guests]
+    linux = linux_guests(enriched)
     if not tagged:
         # An empty group is almost certainly a broken credential or a lost tag,
         # not an empty fleet. Say so on stderr rather than deploying to nothing.
@@ -149,13 +226,16 @@ def fetch_inventory() -> dict[str, Any]:
             "check the token's permissions and that the tags still exist.",
             file=sys.stderr,
         )
+    wanted = {vm["vmid"] for vm in tagged} | {vm["vmid"] for vm in linux}
     addresses = {
-        vm["vmid"]: address_for(
-            vm["vmid"], _get(f"/nodes/{NODE}/qemu/{vm['vmid']}/config")
-        )
-        for vm in tagged
+        vmid: address_for(vmid, configs.get(vmid, {})) for vmid in sorted(wanted)
     }
-    return build_inventory(addresses)
+    return build_inventory(
+        {v: a for v, a in addresses.items() if v in {vm["vmid"] for vm in tagged}},
+        claude_vmids={vm["vmid"] for vm in tagged},
+        linux_vmids={vm["vmid"] for vm in linux},
+        addresses_all=addresses,
+    )
 
 
 def main(argv: list[str]) -> int:

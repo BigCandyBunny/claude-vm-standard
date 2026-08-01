@@ -1,0 +1,185 @@
+---
+# Monthly OS updates across the Linux estate.
+#
+# This is Ansible's job, not OpenTofu's. Tofu owns existence and shape; patching
+# is runtime state, and putting it in Tofu would give two sources of truth for
+# the same machine. Tofu contributes the inventory — the tags and VMID ranges the
+# groups derive from — and, via template 8003, the guest agent.
+#
+# The problem this fixes is NOT out-of-date Ubuntu. A survey on 2026-08-01 found
+# every VM already on 24.04.4 LTS with unattended-upgrades enabled and zero
+# security updates pending: it works. What nothing did was REBOOT. .28, .29 and
+# .23 had /var/run/reboot-required set with uptimes of six to ten weeks — kernel
+# and libc patches installed, the old code still running, and `apt` reporting
+# nothing outstanding. That is the gap.
+#
+# Run:      cd ansible && ansible-playbook update.yml
+# Dry run:  add --check
+# One host: add --limit vm-428
+# Monthly:  0 5 1 * *  (see README)
+- name: Update the Linux estate
+  hosts: linux_vms
+  gather_facts: true
+  # One host at a time: the estate must never be all down at once.
+  serial: 1
+  # An unreachable host must not stop the others. vm-230 currently refuses the
+  # deploy key, and that should not leave five hosts unpatched.
+  ignore_unreachable: true
+
+  vars:
+    # Reboot unattended only where that is low risk. prod hosts (225 ai/Hermes,
+    # 229 prod, 230 n8n) are reported instead, so you restart them deliberately.
+    auto_reboot_groups: [dvlp]
+    reboot_timeout: 600
+
+  tasks:
+    # Everything is wrapped so a host that errors is RECORDED rather than failed.
+    # With serial: 1 a failed host is 100% of its batch and Ansible ends the play
+    # — max_fail_percentage does not save you. Observed 2026-08-01: vm-229 failed
+    # on sudo and the run stopped before reaching five other hosts, silently
+    # leaving them unpatched. A maintenance playbook must report, not abort.
+    - name: Patch this host
+      block:
+        # With ignore_unreachable an unreachable host has its tasks IGNORED
+        # rather than failed, so it reaches the end of the block having done
+        # nothing and reports as healthy — invisible in the summary, which is
+        # worse than a loud error.
+        #
+        # The marker must be something that genuinely needs the connection.
+        # set_fact does NOT: it executes on the controller and succeeds against a
+        # host that cannot be reached at all (observed on vm-230, 2026-08-01).
+        # ping does.
+        - name: Confirm the host is actually reachable
+          ansible.builtin.ping:
+          register: connectivity
+
+        - name: Mark the host as reached
+          ansible.builtin.set_fact:
+            host_reached: "{{ not (connectivity.unreachable | default(false)) }}"
+
+        - name: Refresh the package index
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+          become: true
+          register: apt_cache
+          retries: 2
+          delay: 10
+          until: apt_cache is succeeded
+
+        - name: Apply available upgrades
+          ansible.builtin.apt:
+            upgrade: safe # never removes packages to satisfy an upgrade
+            autoremove: true
+            autoclean: true
+          become: true
+          register: apt_upgrade
+
+        - name: Check whether a reboot is required
+          ansible.builtin.stat:
+            path: /var/run/reboot-required
+          register: reboot_required
+
+        # The whole point. unattended-upgrades already installs the patches;
+        # without this the kernel fix sits on disk while the vulnerable one runs.
+        - name: Reboot when required, and only where that is safe unattended
+          ansible.builtin.reboot:
+            reboot_timeout: "{{ reboot_timeout }}"
+            msg: "Monthly update: rebooting to activate installed kernel/libc updates"
+          become: true
+          when:
+            # `is defined` first: with ignore_unreachable an unreachable host
+            # skips the earlier tasks, leaving this register unset, and the
+            # conditional then fails with an obscure dict/attribute error
+            # instead of the real problem (no SSH access).
+            - reboot_required.stat is defined
+            - reboot_required.stat.exists
+            - group_names | intersect(auto_reboot_groups) | length > 0
+            - not ansible_check_mode
+          register: did_reboot
+
+        - name: Confirm the host came back with its services up
+          ansible.builtin.command: systemctl is-system-running --wait
+          register: post_reboot_state
+          changed_when: false
+          # `degraded` is common and not itself a failure; the summary reports it.
+          failed_when: post_reboot_state.stdout not in ['running', 'degraded']
+          when: did_reboot is changed
+
+        # Plain booleans. A folded `>-` scalar yields the STRINGS "True"/"False",
+        # and both are truthy in a `when:` — a host needing no reboot would be
+        # reported as needing one.
+        - name: Record what happened here
+          ansible.builtin.set_fact:
+            was_upgraded: "{{ apt_upgrade.changed | default(false) | bool }}"
+            did_reboot_now: "{{ (did_reboot is changed) | bool }}"
+            reboot_still_needed: "{{ (reboot_required.stat.exists | default(false) and did_reboot is not changed) | bool }}"
+            system_state: "{{ post_reboot_state.stdout | default('not rebooted') }}"
+
+      rescue:
+        - name: Record the failure instead of aborting the run
+          ansible.builtin.set_fact:
+            update_error: >-
+              {{ 'unreachable over SSH' if (ansible_failed_result.unreachable | default(false))
+                 else (ansible_failed_result.msg | default('unknown error')) }}
+            was_upgraded: false
+            did_reboot_now: false
+            reboot_still_needed: false
+
+- name: Report
+  hosts: linux_vms
+  gather_facts: false
+  run_once: true
+
+  tasks:
+    - name: Collect hosts that were patched
+      ansible.builtin.set_fact:
+        patched: "{{ (patched | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].was_upgraded | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that were rebooted
+      ansible.builtin.set_fact:
+        rebooted: "{{ (rebooted | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].did_reboot_now | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts still needing a reboot
+      ansible.builtin.set_fact:
+        pending_reboot: "{{ (pending_reboot | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].reboot_still_needed | default(false) | bool
+      delegate_to: localhost
+
+    # Never contacted at all: no fact was set, so nothing else in this report
+    # would mention the host.
+    - name: Collect hosts that were never reached
+      ansible.builtin.set_fact:
+        never_reached: "{{ (never_reached | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: not (hostvars[item].host_reached | default(false) | bool)
+      delegate_to: localhost
+
+    - name: Collect hosts that errored
+      ansible.builtin.set_fact:
+        errored: "{{ (errored | default([])) + [item + ': ' + (hostvars[item].update_error | trim)] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].update_error is defined
+      delegate_to: localhost
+
+    # A run that patches most of the estate and silently leaves prod hosts
+    # needing a reboot is the state this playbook exists to escape. Say it aloud.
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "patched:             {{ patched | default([]) | join(', ') or 'nothing to do' }}"
+          - "rebooted:            {{ rebooted | default([]) | join(', ') or 'none' }}"
+          - "REBOOT STILL NEEDED: {{ pending_reboot | default([]) | join(', ') or 'none' }}"
+          - "errored:             {{ errored | default([]) | join(' | ') or 'none' }}"
+          - "NEVER REACHED:       {{ never_reached | default([]) | join(', ') or 'none' }}"
+          - "Hosts needing a reboot are prod-class and are never rebooted unattended - restart
+             them in a window. An errored or unreachable host is silently unpatched; fix its
+             access rather than letting it drift."
+

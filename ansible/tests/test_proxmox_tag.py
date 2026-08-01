@@ -12,7 +12,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "inventory"))
 
-from proxmox_tag import address_for, build_inventory, hosts_with_tag
+from proxmox_tag import (
+    address_for,
+    build_inventory,
+    environment_of,
+    hosts_with_tag,
+    linux_guests,
+)
 
 
 class TestAddressFor:
@@ -95,3 +101,90 @@ class TestBuildInventory:
         inv = build_inventory({})
         assert inv["claude_vms"]["hosts"] == []
         assert inv["_meta"]["hostvars"] == {}
+
+
+class TestEnvironmentOf:
+    """Class comes from the VMID range, the convention the estate actually uses.
+
+    Not from the description prefix: descriptions rot (420 and 421 still say
+    `temp-nfs-ubuntu206`, inherited from template 8001 and never updated). The
+    leading digit is structural, and `ai` was renumbered 425 -> 225 in 2026-08
+    precisely so it would be true.
+    """
+
+    def test_2xx_is_prod(self) -> None:
+        assert environment_of(225) == "prod"
+        assert environment_of(229) == "prod"
+        assert environment_of(230) == "prod"
+
+    def test_3xx_is_prod_too(self) -> None:
+        # 327 win is `prod-os-win300` — a different role, same class.
+        assert environment_of(327) == "prod"
+
+    def test_4xx_is_dvlp(self) -> None:
+        assert environment_of(420) == "dvlp"
+        assert environment_of(428) == "dvlp"
+
+    def test_templates_are_neither(self) -> None:
+        assert environment_of(8003) == "other"
+
+    def test_an_unrecognised_range_is_never_silently_dvlp(self) -> None:
+        # Defaulting an unknown VMID to dvlp would let it be auto-rebooted.
+        # Anything unrecognised must fall outside the reboot group.
+        assert environment_of(555) == "other"
+
+
+class TestLinuxGuests:
+    def test_selects_l26_only(self) -> None:
+        vms = [
+            {"vmid": 225, "ostype": "l26"},
+            {"vmid": 327, "ostype": "win11"},
+            {"vmid": 420, "ostype": "l26"},
+        ]
+        assert [v["vmid"] for v in linux_guests(vms)] == [225, 420]
+
+    def test_excludes_templates(self) -> None:
+        vms = [
+            {"vmid": 8003, "ostype": "l26", "template": 1},
+            {"vmid": 420, "ostype": "l26"},
+        ]
+        assert [v["vmid"] for v in linux_guests(vms)] == [420]
+
+    def test_excludes_stopped_guests(self) -> None:
+        # A stopped VM cannot be patched; including it makes every run report
+        # unreachable hosts and trains people to ignore the output.
+        vms = [
+            {"vmid": 222, "ostype": "l26", "status": "stopped"},
+            {"vmid": 420, "ostype": "l26", "status": "running"},
+        ]
+        assert [v["vmid"] for v in linux_guests(vms)] == [420]
+
+    def test_missing_ostype_is_not_assumed_linux(self) -> None:
+        assert linux_guests([{"vmid": 999}]) == []
+
+
+class TestBuildInventoryGroups:
+    def test_emits_env_groups_alongside_claude_vms(self) -> None:
+        inv = build_inventory(
+            {225: "192.0.2.25", 420: "192.0.2.20"},
+            claude_vmids={225, 420},
+            linux_vmids={225, 420, 423},
+            addresses_all={
+                225: "192.0.2.25",
+                420: "192.0.2.20",
+                423: "192.0.2.23",
+            },
+        )
+        assert inv["claude_vms"]["hosts"] == ["vm-225", "vm-420"]
+        assert inv["linux_vms"]["hosts"] == ["vm-225", "vm-420", "vm-423"]
+        assert inv["prod"]["hosts"] == ["vm-225"]
+        assert sorted(inv["dvlp"]["hosts"]) == ["vm-420", "vm-423"]
+
+    def test_hostvars_cover_every_group_member(self) -> None:
+        inv = build_inventory(
+            {420: "192.0.2.20"},
+            claude_vmids={420},
+            linux_vmids={420, 423},
+            addresses_all={420: "192.0.2.20", 423: "192.0.2.23"},
+        )
+        assert inv["_meta"]["hostvars"]["vm-423"]["ansible_host"] == "192.0.2.23"
