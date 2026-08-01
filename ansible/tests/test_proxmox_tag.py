@@ -1,0 +1,97 @@
+"""Tests for the tag-derived dynamic inventory.
+
+The parts worth testing are pure: deciding a host's address, and shaping the
+result into Ansible's inventory schema. The HTTP call is a thin seam around
+them and is exercised for real by `ansible-inventory --list`.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "inventory"))
+
+from proxmox_tag import address_for, build_inventory, hosts_with_tag
+
+
+class TestAddressFor:
+    """A static cloud-init address is a fact; the VMID convention is a guess."""
+
+    def test_prefers_the_static_ipconfig0_address(self) -> None:
+        cfg = {"ipconfig0": "ip=192.0.2.25/24,gw=192.0.2.1"}
+        assert address_for(425, cfg) == "192.0.2.25"
+
+    def test_strips_the_prefix_length(self) -> None:
+        cfg = {"ipconfig0": "ip=192.0.2.23/24,gw=192.0.2.1"}
+        assert address_for(423, cfg) == "192.0.2.23"
+
+    def test_falls_back_to_the_vmid_convention_when_dhcp(self) -> None:
+        # Gen A hosts on DHCP carry `ipconfig0: ip=dhcp`, which names no address.
+        assert address_for(420, {"ipconfig0": "ip=dhcp"}) == "192.0.2.20"
+
+    def test_falls_back_when_there_is_no_cloud_init_at_all(self) -> None:
+        # Gen B has no cloud-init drive, so no ipconfig0 key exists.
+        assert address_for(428, {}) == "192.0.2.28"
+
+    def test_convention_uses_the_last_two_digits(self) -> None:
+        assert address_for(229, {}) == "192.0.2.29"
+        assert address_for(421, {}) == "192.0.2.21"
+
+    def test_ipv6_only_ipconfig_falls_back(self) -> None:
+        assert address_for(422, {"ipconfig0": "ip6=dhcp"}) == "192.0.2.22"
+
+    def test_rejects_a_vmid_the_convention_cannot_describe(self) -> None:
+        # A 2-digit VMID has no "last two digits after the first", and silently
+        # returning a wrong address is worse than refusing.
+        with pytest.raises(ValueError, match="cannot derive an address"):
+            address_for(42, {})
+
+
+class TestHostsWithTag:
+    def test_selects_only_hosts_carrying_the_tag(self) -> None:
+        vms = [
+            {"vmid": 420, "tags": "claude_vms;tofu"},
+            {"vmid": 229, "tags": "tofu"},
+            {"vmid": 425, "tags": "claude_vms"},
+            {"vmid": 327, "tags": ""},
+            {"vmid": 222},
+        ]
+        assert [v["vmid"] for v in hosts_with_tag(vms, "claude_vms")] == [420, 425]
+
+    def test_does_not_match_a_tag_that_merely_contains_the_name(self) -> None:
+        vms = [
+            {"vmid": 1, "tags": "not_claude_vms"},
+            {"vmid": 2, "tags": "claude_vms_old"},
+        ]
+        assert hosts_with_tag(vms, "claude_vms") == []
+
+    def test_ignores_templates(self) -> None:
+        vms = [
+            {"vmid": 8003, "tags": "claude_vms", "template": 1},
+            {"vmid": 420, "tags": "claude_vms"},
+        ]
+        assert [v["vmid"] for v in hosts_with_tag(vms, "claude_vms")] == [420]
+
+
+class TestBuildInventory:
+    def test_emits_the_ansible_script_schema(self) -> None:
+        inv = build_inventory({420: "192.0.2.20", 425: "192.0.2.25"})
+        assert inv["claude_vms"]["hosts"] == ["vm-420", "vm-425"]
+        assert (
+            inv["claude_vms"]["vars"]["ansible_python_interpreter"]
+            == "/usr/bin/python3"
+        )
+        assert inv["_meta"]["hostvars"]["vm-420"] == {
+            "ansible_host": "192.0.2.20",
+            "ansible_user": "leif",
+        }
+
+    def test_host_names_match_the_vm_NNN_convention_the_playbooks_use(self) -> None:
+        inv = build_inventory({428: "192.0.2.28"})
+        assert inv["claude_vms"]["hosts"] == ["vm-428"]
+
+    def test_empty_estate_is_an_empty_group_not_a_crash(self) -> None:
+        inv = build_inventory({})
+        assert inv["claude_vms"]["hosts"] == []
+        assert inv["_meta"]["hostvars"] == {}

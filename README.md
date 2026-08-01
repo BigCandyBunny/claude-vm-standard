@@ -75,6 +75,35 @@ Clone VMs from **Proxmox template 8003** (`ubuntu-24.04-golden`), which bakes al
 through a ladder of `uv`-else-`npm`-else-warn guards written for five VMs with five different
 substrates — that ladder is gone, because the template removed the class of problem.
 
+## Inventory — derived from Proxmox tags
+
+There is no `inventory.ini`. `ansible/inventory/proxmox_tag.py` asks Proxmox which guests carry the
+`claude_vms` tag, so "which machines get the standard" is a fact about the estate rather than a file
+someone has to remember to edit. The old file listed hosts by hand and silently lied whenever
+reality moved.
+
+```
+ansible-inventory --graph          # see the fleet
+ansible-inventory --list           # the JSON Ansible consumes
+```
+
+Needs a PVE credential, from `$PROXMOX_VE_API_TOKEN` or `~/.config/pve-token`. Note this makes the
+Proxmox API a dependency of every run: if the node is unreachable or the token loses its rights, the
+inventory comes back **empty** and a play would silently target nothing. The script writes a warning
+to stderr when the tag matches no guest, precisely because an empty fleet is nearly always a broken
+credential rather than the truth.
+
+Addresses come from a VM's static cloud-init `ipconfig0` where it has one, and otherwise from the
+estate convention that the VMID's last two digits are the IP's last octet (420 → `.20`). The guest
+agent would be a better source, but it is absent on every pre-existing VM — which is why template
+8003 bakes it.
+
+`ai`/425 is tagged **by hand**: OpenTofu does not manage it, so nothing enforces that tag. It carries
+`claude_vms` without `tofu`, which reads correctly — gets the standard, not managed by Tofu.
+
+Tests: `python3 -m pytest ansible/tests/test_proxmox_tag.py` (13 tests, pure functions only; the
+HTTP call is exercised for real by `ansible-inventory --list`).
+
 ## Use
 1. On the laptop (`bb-laptop`): change `~/.claude`, **commit and push**. An edit that stays in the
    working tree reaches no VM.
