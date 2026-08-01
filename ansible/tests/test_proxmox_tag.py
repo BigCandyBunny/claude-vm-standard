@@ -20,7 +20,7 @@ class TestAddressFor:
 
     def test_prefers_the_static_ipconfig0_address(self) -> None:
         cfg = {"ipconfig0": "ip=192.0.2.25/24,gw=192.0.2.1"}
-        assert address_for(425, cfg) == "192.0.2.25"
+        assert address_for(225, cfg) == "192.0.2.25"
 
     def test_strips_the_prefix_length(self) -> None:
         cfg = {"ipconfig0": "ip=192.0.2.23/24,gw=192.0.2.1"}
@@ -51,13 +51,13 @@ class TestAddressFor:
 class TestHostsWithTag:
     def test_selects_only_hosts_carrying_the_tag(self) -> None:
         vms = [
-            {"vmid": 420, "tags": "claude_vms;tofu"},
+            {"vmid": 225, "tags": "claude_vms;tofu"},
             {"vmid": 229, "tags": "tofu"},
-            {"vmid": 425, "tags": "claude_vms"},
+            {"vmid": 420, "tags": "claude_vms;tofu"},
             {"vmid": 327, "tags": ""},
             {"vmid": 222},
         ]
-        assert [v["vmid"] for v in hosts_with_tag(vms, "claude_vms")] == [420, 425]
+        assert [v["vmid"] for v in hosts_with_tag(vms, "claude_vms")] == [225, 420]
 
     def test_does_not_match_a_tag_that_merely_contains_the_name(self) -> None:
         vms = [
@@ -76,14 +76,14 @@ class TestHostsWithTag:
 
 class TestBuildInventory:
     def test_emits_the_ansible_script_schema(self) -> None:
-        inv = build_inventory({420: "192.0.2.20", 425: "192.0.2.25"})
-        assert inv["claude_vms"]["hosts"] == ["vm-420", "vm-425"]
+        inv = build_inventory({225: "192.0.2.25", 420: "192.0.2.20"})
+        assert inv["claude_vms"]["hosts"] == ["vm-225", "vm-420"]
         assert (
             inv["claude_vms"]["vars"]["ansible_python_interpreter"]
             == "/usr/bin/python3"
         )
-        assert inv["_meta"]["hostvars"]["vm-420"] == {
-            "ansible_host": "192.0.2.20",
+        assert inv["_meta"]["hostvars"]["vm-225"] == {
+            "ansible_host": "192.0.2.25",
             "ansible_user": "leif",
         }
 

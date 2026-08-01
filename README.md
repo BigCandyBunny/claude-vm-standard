@@ -98,8 +98,9 @@ estate convention that the VMID's last two digits are the IP's last octet (420 �
 agent would be a better source, but it is absent on every pre-existing VM — which is why template
 8003 bakes it.
 
-`ai`/425 is tagged **by hand**: OpenTofu does not manage it, so nothing enforces that tag. It carries
-`claude_vms` without `tofu`, which reads correctly — gets the standard, not managed by Tofu.
+The design proved itself on 2026-08-01: `ai` was renumbered 425 → 225 to move it into the prod VMID
+range (2xx prod, 4xx dvlp), and the fleet re-resolved on the next run with no edit anywhere. Membership
+is asked for, not recorded.
 
 Tests: `python3 -m pytest ansible/tests/test_proxmox_tag.py` (13 tests, pure functions only; the
 HTTP call is exercised for real by `ansible-inventory --list`).
@@ -111,7 +112,7 @@ HTTP call is exercised for real by `ansible-inventory --list`).
 3. From `ansible/`:
    - Dry run:  `ansible-playbook deploy-claude-standard.yml --check --diff`
    - Deploy:   `ansible-playbook deploy-claude-standard.yml`
-   - One host: add `--limit vm-425`
+   - One host: add `--limit vm-225`
 
 Steps 1–2 are what the preflight below enforces, so forgetting either is a failed play, not a quiet
 mis-deploy.
@@ -148,7 +149,7 @@ on the control node.
 ## Verifying a host
 ```
 cd ansible && ansible-playbook verify.yml        # whole fleet
-ansible-playbook verify.yml --limit vm-425       # one host
+ansible-playbook verify.yml --limit vm-225       # one host
 ```
 `verify.yml` is **assert-only** — it installs nothing and deploys nothing, and reports `changed=0` on
 a healthy fleet. Run it after every deploy, and weekly:
@@ -190,6 +191,6 @@ That hook is also why `ruff` and `pyright` are asserted rather than optional: wi
 the `case` body fails and the file is left unformatted, again silently. A missing formatter must be
 a failed play, not a warning. The laptop was missing both until 2026-07-31 (`uv tool install ruff
 pyright` — it has no `npm`); the VMs now get them from Proxmox template 8003. Where the tools land is
-not uniform — `vm-425` still resolves pyright from `~/.npm-global/bin` — which is why the PATH line
+not uniform — `vm-225` still resolves pyright from `~/.npm-global/bin` — which is why the PATH line
 covers `.profile`, `.zprofile`, `.zshrc` and `.bashrc`: zsh is the login shell on these hosts and
 reads none of the others when non-interactive.

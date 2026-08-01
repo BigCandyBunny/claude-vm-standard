@@ -8,7 +8,7 @@
 #       ~/Claude-Workspace/sources/claude-config
 #
 # Deploy:   cd ansible && ansible-playbook deploy-claude-standard.yml
-# Dry run:  add --check --diff        One host:  add --limit vm-425
+# Dry run:  add --check --diff        One host:  add --limit vm-225
 # Requires the ansible.posix collection (synchronize).
 - name: Deploy standard Claude Code config + house modules + hooks to VMs
   hosts: claude_vms

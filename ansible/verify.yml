@@ -8,7 +8,7 @@
 # None of them announced itself. This playbook is that lesson as a mechanism.
 #
 # Run:      cd ansible && ansible-playbook verify.yml
-# One host: add --limit vm-425
+# One host: add --limit vm-225
 # Weekly:   0 6 * * 1  cd .../ansible && ansible-playbook verify.yml
 #
 # Fails fast per host — the first broken check stops that host, other hosts

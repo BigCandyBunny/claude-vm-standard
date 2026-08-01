@@ -6,10 +6,11 @@ reality diverged — dropping a VM from the fleet meant remembering to edit it.
 Reading the `claude_vms` tag instead makes "which machines get the standard" a
 fact about the estate.
 
-The tag is the source of truth, not OpenTofu's state: `ai`/425 is tagged by hand
-because Tofu does not manage it (its disk is not a whole number of GiB), and it
-must still appear here. Querying Proxmox directly picks it up for the right
-reason; reading `tofu output` would only have swapped one file for another.
+The tag is the source of truth, not OpenTofu's state. That distinction earned
+itself on 2026-08-01, when `ai` was renumbered 425 -> 225 to move it into the
+prod VMID range: the fleet re-resolved on the next run with no edit anywhere,
+because membership is asked for rather than recorded. Reading `tofu output`
+would only have swapped one file for another.
 
 Carried over from the inventory.ini this replaces, because a tag records *what*
 but not *why*:
@@ -17,6 +18,9 @@ but not *why*:
     vm-229 (prod, .29) is deliberately untagged. Claude Code is not installed
     there and its ~/.claude was a leftover husk, so there is nothing to keep in
     step. Tag it `claude_vms` only if prod is meant to run Claude Code.
+
+    Note 229 and 225 are both prod-class: the leading VMID digit encodes class
+    (2xx prod, 4xx dvlp), which is why `ai` moved out of 4xx.
 
 Usage:
     ./proxmox_tag.py --list          # Ansible calls this
