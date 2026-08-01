@@ -118,13 +118,37 @@ on the control node.
 
 ## Verifying a host
 ```
-ls ~/.claude/house                       # 7 modules
-python3 ~/.claude/hooks/guard.py context # exits 0 (no guard.toml ⇒ no-op)
-jq -r '.model, (.permissions.defaultMode|tostring)' ~/.claude/settings.json   # claude-opus-5, null
-zsh -lc 'command -v ruff pyright claude'
+cd ansible && ansible-playbook verify.yml        # whole fleet
+ansible-playbook verify.yml --limit vm-425       # one host
 ```
-Then in a scratch repo whose `CLAUDE.md` imports `@~/.claude/house/python.md`, `/memory` must list
-that module as loaded.
+`verify.yml` is **assert-only** — it installs nothing and deploys nothing, and reports `changed=0` on
+a healthy fleet. Run it after every deploy, and weekly:
+
+```
+0 6 * * 1  cd ~/Claude-Workspace/projects/claude-vm-standard/ansible && ansible-playbook verify.yml
+```
+
+It checks the 23 files of the standard, that every `@~/.claude/house/*` import in `CLAUDE.md`
+resolves, that `permissions` is null, that `settings.json` kept the standard's keys, that the
+`PostToolUse` hook reads stdin rather than `$CLAUDE_TOOL_*`, that all seven tools resolve **in a
+login zsh**, that `guard.py context` exits 0 — and finally it feeds the hook a malformed `.py` and
+asserts it comes back reformatted. That last check is the only one that writes anything: one file
+under `/tmp`, removed in `always`.
+
+Each check is a defect that actually shipped. Six survived the 2026-07-31 migration only because
+nothing looked.
+
+A verify playbook that cannot fail is worthless, so `ansible/tests/negative-tests.sh` breaks one
+thing at a time in a throwaway fixture and asserts `verify.yml` catches it, for the stated reason.
+It runs `verify.yml` itself against the fixture rather than a copy of its assertions, so the tests
+cannot drift from what they test.
+
+```
+ansible/tests/negative-tests.sh    # 5 passed, 0 failed
+```
+
+Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose
+`CLAUDE.md` imports `@~/.claude/house/python.md`, `/memory` must list that module as loaded.
 
 ## Hook contract — read stdin, not the environment
 Claude Code passes hook input as **JSON on stdin**; there is no `$CLAUDE_TOOL_*` environment

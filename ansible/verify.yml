@@ -1,0 +1,233 @@
+---
+# Assert-only. Changes nothing, installs nothing, deploys nothing.
+#
+# Every check here is a defect that actually shipped. The 2026-07-31 migration
+# found six, and each survived only because nothing looked: an import that
+# resolved to nothing in silence, a hook that read an environment variable
+# Claude Code never sets, a formatter missing from PATH so the hook no-opped.
+# None of them announced itself. This playbook is that lesson as a mechanism.
+#
+# Run:      cd ansible && ansible-playbook verify.yml
+# One host: add --limit vm-425
+# Weekly:   0 6 * * 1  cd .../ansible && ansible-playbook verify.yml
+#
+# Fails fast per host — the first broken check stops that host, other hosts
+# continue. Read the failed assertion; each names what to do about it.
+#
+# `verify_hosts` and `claude_home` are overridable so tests/negative-tests.sh can
+# point this same playbook at a deliberately broken fixture. Tests exercise the
+# real assertions rather than a copy of them, which would drift.
+- name: Verify the Claude Code standard on every VM
+  hosts: "{{ verify_hosts | default('claude_vms') }}"
+  gather_facts: true
+
+  vars:
+    claude_home: "{{ ansible_user_dir }}/.claude"  # overridable; see header
+
+    # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
+    # resolves to nothing without an error — the repo loses its baseline silently.
+    house_modules:
+      - data.md
+      - enforcement.md
+      - git.md
+      - python.md
+      - sdd.md
+      - typescript.md
+      - verification.md
+    golden_skills: [adversary, code-challenge, sdd-start, storm-research]
+    # Asserted as a subset: the agents sync is additive, so each VM keeps its own.
+    golden_agents:
+      - adversary.md
+      - builder.md
+      - challenge-failure-modes.md
+      - challenge-ops.md
+      - challenge-runner.md
+      - challenge-security.md
+      - scout.md
+      - vue-adversary.md
+
+  tasks:
+    # ── Tier 0/1: the standard is present ────────────────────────────────────
+    - name: Stat the standard's files
+      ansible.builtin.stat:
+        path: "{{ claude_home }}/{{ item }}"
+      loop: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py', 'settings.json']
+                + house_modules | map('regex_replace', '^', 'house/') | list
+                + golden_skills | map('regex_replace', '^', 'skills/') | list
+                + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
+      register: standard_files
+      changed_when: false
+
+    - name: Assert every file of the standard is present
+      ansible.builtin.assert:
+        that: standard_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          Missing from {{ inventory_hostname }}:{{ claude_home }} —
+          {{ standard_files.results | rejectattr('stat.exists')
+             | map(attribute='item') | join(', ') }}.
+          Re-run deploy-claude-standard.yml.
+        success_msg: >-
+          All {{ standard_files.results | length }} files of the standard present
+          ({{ house_modules | length }} house modules, {{ golden_skills | length }} skills,
+          {{ golden_agents | length }} agents).
+
+    # The failure that started all of this: a project CLAUDE.md imports
+    # @~/.claude/house/python.md, and on a host without house/ that import
+    # resolves to nothing — no warning, no error, the baseline just gone.
+    - name: Resolve every house import CLAUDE.md names
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          grep -o '@~/\.claude/house/[a-z0-9_-]*\.md' {{ claude_home }}/CLAUDE.md \
+            | sed 's|.*/||' | sort -u \
+            | while read -r f; do
+                [ -f "{{ claude_home }}/house/$f" ] || echo "$f"
+              done
+        executable: /bin/bash
+      register: unresolved_imports
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert no house import dangles
+      ansible.builtin.assert:
+        that: unresolved_imports.stdout | trim | length == 0
+        fail_msg: >-
+          CLAUDE.md on {{ inventory_hostname }} imports house modules that do not exist:
+          {{ unresolved_imports.stdout_lines | join(', ') }}.
+          These resolve to nothing silently — the host has lost part of its baseline.
+        success_msg: "Every @~/.claude/house/* import in CLAUDE.md resolves."
+
+    # ── settings.json ────────────────────────────────────────────────────────
+    - name: Read the VM's settings.json
+      ansible.builtin.slurp:
+        src: "{{ claude_home }}/settings.json"
+      register: settings_raw
+
+    - name: Parse it
+      ansible.builtin.set_fact:
+        vm_settings: "{{ settings_raw.content | b64decode | from_json }}"
+
+    # D2 from the migration: auto-approve is a per-machine security decision and
+    # is never pushed. A non-null value here means something overwrote that.
+    - name: Assert permissions is null (never deployed, always local)
+      ansible.builtin.assert:
+        that: vm_settings.permissions is not defined or vm_settings.permissions is none
+        fail_msg: >-
+          permissions on {{ inventory_hostname }} is
+          {{ vm_settings.permissions | default('undefined') }}, expected null.
+          The deploy must never set it — auto-approve is a per-machine choice.
+        success_msg: "permissions is null."
+
+    # Every lookup defaults rather than dereferencing: a settings.json that lost a
+    # whole key would otherwise raise a Jinja undefined error and report a template
+    # failure instead of the diagnosis the operator needs.
+    - name: Assert the standard's settings keys survived the merge
+      ansible.builtin.assert:
+        that:
+          - (vm_settings.hooks | default({})).PreToolUse is defined
+          - (vm_settings.hooks | default({})).PostToolUse is defined
+          - (vm_settings.hooks | default({})).UserPromptSubmit is defined
+          - (vm_settings.statusLine | default({})).command | default('')
+            is search('statusline-command.sh')
+          - (vm_settings.enabledPlugins | default({}))['pyright-lsp@claude-plugins-official']
+            | default(false)
+        fail_msg: >-
+          settings.json on {{ inventory_hostname }} is missing standard keys.
+          Re-run deploy-claude-standard.yml.
+        success_msg: "settings.json carries the standard's hooks, statusline and plugin."
+
+    # Defect 1 of six: the PostToolUse hook read $CLAUDE_TOOL_FILE_PATH, which
+    # Claude Code does not set. Hook input is JSON on stdin. It had never run.
+    - name: Assert the PostToolUse hook reads stdin, not the environment
+      ansible.builtin.assert:
+        that:
+          - post_hook is search('tool_input.file_path')
+          - not (post_hook is search('CLAUDE_TOOL'))
+        fail_msg: >-
+          The PostToolUse hook on {{ inventory_hostname }} does not read
+          .tool_input.file_path from stdin. Claude Code sets no $CLAUDE_TOOL_* env var,
+          so this hook is a silent no-op. Command was: {{ post_hook }}
+        success_msg: "PostToolUse reads .tool_input.file_path from stdin."
+      vars:
+        post_hook: "{{ vm_settings.hooks.PostToolUse[0].hooks[0].command }}"
+
+    # ── The toolchain, in a login shell ──────────────────────────────────────
+    # Bare `command -v` is not a valid test. The hooks run in whatever shell
+    # Claude Code spawns; zsh is the login shell here and reads neither
+    # ~/.profile nor ~/.zshrc non-interactively. It must go through `zsh -l`.
+    - name: Resolve the toolchain in a login zsh
+      ansible.builtin.command:
+        cmd: zsh -lc "command -v {{ item }}"
+      loop: [ruff, pyright, claude, python3, jq, git, rsync]
+      register: login_shell_probe
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert the toolchain resolves in a login zsh
+      ansible.builtin.assert:
+        that: login_shell_probe.results | selectattr('rc', 'ne', 0) | list | length == 0
+        fail_msg: >-
+          Not on PATH in a login zsh on {{ inventory_hostname }}:
+          {{ login_shell_probe.results | selectattr('rc', 'ne', 0)
+             | map(attribute='item') | join(', ') }}.
+          The hooks call these by bare name, so they will silently no-op.
+          Check the PATH line in ~/.zprofile, or rebuild from Proxmox template 8003.
+        success_msg: "All 7 tools resolve in a login zsh."
+
+    - name: Assert guard.py runs clean
+      ansible.builtin.command:
+        cmd: python3 {{ claude_home }}/hooks/guard.py context
+        stdin: ""
+      register: guard_context
+      changed_when: false
+      check_mode: false
+      failed_when: guard_context.rc != 0
+
+    # ── The hook end to end ──────────────────────────────────────────────────
+    # The only check that writes anything, and it writes one file under /tmp,
+    # removed in `always`. Everything above is read-only.
+    - name: Prove the PostToolUse hook actually reformats
+      block:
+        - name: Write a deliberately malformed scratch file
+          ansible.builtin.copy:
+            dest: &scratch /tmp/.verify_hook_scratch.py
+            content: "import os,sys\ndef  f( a,b ):\n  return a+b\n"
+            mode: "0644"
+          changed_when: false
+
+        - name: Fire the hook against it with a synthetic payload
+          ansible.builtin.shell:
+            cmd: >-
+              echo '{"tool_input":{"file_path":"/tmp/.verify_hook_scratch.py"}}'
+              | zsh -lc {{ vm_settings.hooks.PostToolUse[0].hooks[0].command | quote }}
+          register: hook_run
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Read back what the hook left
+          ansible.builtin.slurp:
+            src: *scratch
+          register: scratch_after
+
+        - name: Assert the hook reformatted the file
+          ansible.builtin.assert:
+            that:
+              - scratch_after.content | b64decode is search('def f\(a, b\)')
+              - not (scratch_after.content | b64decode is search('import os,sys'))
+            fail_msg: >-
+              The PostToolUse hook on {{ inventory_hostname }} did not reformat a
+              malformed .py file. It is configured but not working, so .py edits go
+              unformatted and unchecked in silence.
+              Hook output: {{ hook_run.stdout | default('') }}
+              {{ hook_run.stderr | default('') }}
+              File after: {{ scratch_after.content | b64decode }}
+            success_msg: "PostToolUse hook reformatted a scratch .py end to end."
+      always:
+        - name: Remove the scratch file
+          ansible.builtin.file:
+            path: *scratch
+            state: absent
+          changed_when: false
