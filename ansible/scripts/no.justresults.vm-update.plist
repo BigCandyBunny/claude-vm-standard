@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Monthly Ubuntu patch run across the Proxmox estate.
+  Source of truth: claude-vm-standard/ansible/scripts/monthly-update.sh
+  Install: launchctl load -w ~/Library/LaunchAgents/no.justresults.vm-update.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>no.justresults.vm-update</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/leifnaess/Claude-Workspace/projects/claude-vm-standard/ansible/scripts/monthly-update.sh</string>
+    </array>
+    <!-- 05:00 on the 1st of the month. Day is the calendar day, not a weekday. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Day</key>
+        <integer>1</integer>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/leifnaess/Library/Logs/claude-vm-update.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/leifnaess/Library/Logs/claude-vm-update.log</string>
+    <!-- Never on load: installing the job must not immediately reboot a VM. -->
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

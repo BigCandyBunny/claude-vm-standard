@@ -33,14 +33,15 @@ Credentials come from the environment, or from ~/.config/pve-token:
 from __future__ import annotations
 
 import json
+import json
 import os
 import re
+import ssl
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
-
-import requests
-import urllib3
 
 ENDPOINT = os.environ.get("PROXMOX_VE_ENDPOINT", "https://192.0.2.11:8006")
 NODE = os.environ.get("PROXMOX_VE_NODE", "pve")
@@ -49,8 +50,16 @@ TAG = "claude_vms"
 SUBNET = "192.0.2"
 ANSIBLE_USER = "leif"
 
-# The PVE cluster CA is self-signed and not in the system trust store.
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+# Standard library only, deliberately. The shebang is `#!/usr/bin/env python3`,
+# so the interpreter is whichever python3 PATH resolves first — and this Mac has
+# six. `requests` is installed under some of them and not others, which on
+# 2026-08-01 made the launchd patch run parse zero hosts and exit 0.
+
+# The PVE cluster CA is self-signed and not in the system trust store. Scoped to
+# our own requests rather than disabled process-wide.
+_TLS = ssl.create_default_context()
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE
 
 
 def address_for(vmid: int, config: dict[str, Any]) -> str:
@@ -194,14 +203,23 @@ def _token() -> str:
 
 
 def _get(path: str) -> Any:
-    response = requests.get(
+    request = urllib.request.Request(
         f"{ENDPOINT.rstrip('/')}/api2/json{path}",
         headers={"Authorization": f"PVEAPIToken={_token()}"},
-        verify=False,
-        timeout=15,
     )
-    response.raise_for_status()
-    return response.json()["data"]
+    try:
+        with urllib.request.urlopen(request, timeout=15, context=_TLS) as response:
+            return json.load(response)["data"]
+    except urllib.error.HTTPError as exc:
+        # urlopen raises on 4xx/5xx, so this is the raise_for_status equivalent.
+        # 401 here means the token is wrong or its ACL was changed; say which
+        # request failed, or the caller only sees "no hosts matched".
+        raise SystemExit(
+            f"PVE API {exc.code} on {path}: {exc.reason}. "
+            f"Check the token in {TOKEN_FILE} and its permissions."
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"cannot reach {ENDPOINT}: {exc.reason}") from exc
 
 
 def fetch_inventory() -> dict[str, Any]:

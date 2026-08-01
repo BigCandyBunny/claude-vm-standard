@@ -148,11 +148,31 @@ that lack it are the Gen B hosts cloud-init never touched.
 The write is guarded by `validate: visudo -cf %s`, which parses a temp copy and refuses to install a
 file that would lock you out, and runs `serial: 1` so a mistake cannot reach the whole estate.
 
-Once every host can be patched unattended, schedule it:
+### Scheduling — launchd, not cron
+
+Installed on `bb` as `no.justresults.vm-update`, running `ansible/scripts/monthly-update.sh` at
+**05:00 on the 1st of each month**. The plist is vendored at `ansible/scripts/`.
 
 ```
-0 5 1 * *  cd ~/Claude-Workspace/projects/claude-vm-standard/ansible && ansible-playbook update.yml
+cp ansible/scripts/no.justresults.vm-update.plist ~/Library/LaunchAgents/
+launchctl load -w ~/Library/LaunchAgents/no.justresults.vm-update.plist
+launchctl start no.justresults.vm-update      # run now
+tail -f ~/Library/Logs/claude-vm-update.log
 ```
+
+**Not cron.** cron skips a job outright when the machine is asleep at the scheduled minute; on a
+laptop, at 05:00, that is a coin flip, and a silently skipped month is precisely the drift this
+playbook exists to catch. launchd runs a missed `StartCalendarInterval` job at next wake.
+
+The wrapper exists because launchd supplies almost no environment — no homebrew on `PATH`, no
+working directory (so `ansible.cfg` and its dynamic inventory are never read), no ssh-agent.
+
+It also **refuses to run when the inventory resolves fewer than 5 hosts**. Ansible counts
+"no hosts matched" as success: a broken inventory yields a clean `PLAY RECAP` and exit 0 with zero
+VMs patched. Unattended that is an invisible month. Observed for real on 2026-08-01, when a `PATH`
+change selected a python3 without `requests`, Ansible fell back to parsing the inventory *script* as
+an INI file, and the run "succeeded" having done nothing. `proxmox_tag.py` is stdlib-only now, and a
+test asserts it stays that way — but the guard is what makes the failure loud rather than silent.
 
 ### Inventory groups
 

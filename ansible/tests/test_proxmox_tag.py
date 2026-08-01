@@ -5,12 +5,14 @@ result into Ansible's inventory schema. The HTTP call is a thin seam around
 them and is exercised for real by `ansible-inventory --list`.
 """
 
+import ast
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "inventory"))
+INVENTORY = Path(__file__).resolve().parents[1] / "inventory" / "proxmox_tag.py"
+sys.path.insert(0, str(INVENTORY.parent))
 
 from proxmox_tag import (
     address_for,
@@ -19,6 +21,39 @@ from proxmox_tag import (
     hosts_with_tag,
     linux_guests,
 )
+
+
+class TestStdlibOnly:
+    """The script must run under ANY python3 that `env` happens to resolve.
+
+    Its shebang is `#!/usr/bin/env python3`, so the interpreter depends entirely
+    on PATH order — and this Mac has six python3 installs. On 2026-08-01 the
+    launchd wrapper prepended /opt/homebrew/bin, whose python3 lacks `requests`;
+    the script raised ModuleNotFoundError, Ansible fell back to parsing it as an
+    INI file, matched zero hosts, and the playbook exited 0. A monthly patch run
+    that silently patches nothing is the worst possible failure here.
+
+    Depending only on the standard library removes the class of problem rather
+    than pinning a PATH that the next brew upgrade reorders.
+    """
+
+    @staticmethod
+    def _imported_top_level_modules() -> set[str]:
+        tree = ast.parse(INVENTORY.read_text())
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names.add(node.module.split(".")[0])
+        return names
+
+    def test_imports_nothing_outside_the_standard_library(self) -> None:
+        third_party = self._imported_top_level_modules() - set(sys.stdlib_module_names)
+        assert third_party == set(), (
+            f"proxmox_tag.py imports {sorted(third_party)}, which is not in the "
+            "standard library — it will fail under an interpreter that lacks it"
+        )
 
 
 class TestAddressFor:
