@@ -131,6 +131,23 @@ The run always completes and always reports. A host that errors is recorded, not
 silently unpatched. Every host lands in exactly one bucket — patched, rebooted, reboot-still-needed,
 errored, or never-reached.
 
+Unattended running needs passwordless sudo. `bootstrap-sudo.yml` installs it, run once with the
+password it exists to stop needing:
+
+```
+ansible-playbook bootstrap-sudo.yml --ask-become-pass
+```
+
+It grants blanket `NOPASSWD:ALL` rather than a command list, deliberately. Ansible's `become` runs
+`sudo -H -S -n -u root /bin/sh -c '… /usr/bin/python3'`, so the command sudo sees is `/bin/sh`, never
+`apt-get`: a rule naming `apt-get` never matches, and a rule permitting `/bin/sh -c *` is arbitrary
+root while *looking* restricted. The second is worse than the first. This is also not a new privilege
+class — cloud-init already wrote the identical rule on `vm-225`, `vm-421` and `vm-423`; the three
+that lack it are the Gen B hosts cloud-init never touched.
+
+The write is guarded by `validate: visudo -cf %s`, which parses a temp copy and refuses to install a
+file that would lock you out, and runs `serial: 1` so a mistake cannot reach the whole estate.
+
 Once every host can be patched unattended, schedule it:
 
 ```

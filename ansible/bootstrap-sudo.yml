@@ -1,0 +1,68 @@
+---
+# One-time: give `leif` passwordless sudo on the hosts that lack it, so
+# update.yml can run unattended from cron.
+#
+# Run ONCE, interactively, because it is the only step that needs the sudo
+# password — the thing it exists to stop needing:
+#
+#   ansible-playbook bootstrap-sudo.yml --ask-become-pass
+#
+# Why blanket NOPASSWD:ALL and not a command list: Ansible's `become` invokes
+#   sudo -H -S -n -u root /bin/sh -c 'echo BECOME-SUCCESS-… ; /usr/bin/python3'
+# so the command sudo sees is /bin/sh, never apt-get. A rule naming apt-get
+# never matches; a rule permitting `/bin/sh -c *` is arbitrary root while
+# looking restricted. The second is worse than the first — same privilege,
+# false reassurance. So this grants what it actually grants.
+#
+# This is not a new privilege class in the estate: cloud-init already wrote the
+# identical rule on vm-225, vm-421 and vm-423. These three are simply the Gen B
+# hosts cloud-init never touched, because they have no cloud-init at all.
+- name: Grant passwordless sudo where it is missing
+  hosts: linux_vms
+  gather_facts: false
+  # Never all at once: a bad sudoers file locks you out, so stop at the first
+  # host rather than doing it to the whole estate.
+  serial: 1
+  ignore_unreachable: true
+
+  tasks:
+    - name: Check whether passwordless sudo already works
+      ansible.builtin.command: sudo -n true
+      register: sudo_check
+      changed_when: false
+      failed_when: false
+      become: false
+
+    - name: Install the sudoers rule
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-ansible-nopasswd
+        content: |
+          # Installed by claude-vm-standard/ansible/bootstrap-sudo.yml so the
+          # monthly update playbook can run unattended. Matches the rule
+          # cloud-init writes on template-built hosts.
+          leif ALL=(ALL) NOPASSWD:ALL
+        owner: root
+        group: root
+        # 0440 is what sudo requires; anything else and sudo ignores the file.
+        mode: "0440"
+        # The guard that matters. A malformed sudoers file locks every user out
+        # of root on this host, with no way back in short of a rescue boot.
+        # validate runs visudo -cf on a TEMP copy and refuses to install if it
+        # does not parse.
+        validate: visudo -cf %s
+      become: true
+      when: sudo_check.rc != 0
+
+    - name: Confirm passwordless sudo now works
+      ansible.builtin.command: sudo -n true
+      register: sudo_after
+      changed_when: false
+      failed_when: sudo_after.rc != 0
+      become: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}:
+          {{ 'already had it' if sudo_check.rc == 0 else 'rule installed' }}
+          — passwordless sudo verified.
