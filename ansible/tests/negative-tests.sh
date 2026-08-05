@@ -116,6 +116,15 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 run_case "settings.json missing standard keys is caught" "missing standard keys"
 
+# 6. A file that is present but STALE. The gap found on 2026-08-05: four hosts
+#    carried the previous Tier 0 CLAUDE.md and verify reported them fully
+#    healthy, because nothing compared content to the golden checkout. Edit a
+#    house module rather than CLAUDE.md — an edited CLAUDE.md would trip the
+#    dangling-import check first and prove nothing about this one.
+build_fixture
+printf '\n<!-- stale: deployed before the last change -->\n' >>"$FIXTURE/house/python.md"
+run_case "a present-but-stale file is caught" "differ from"
+
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

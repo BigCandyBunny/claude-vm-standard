@@ -23,6 +23,9 @@
 
   vars:
     claude_home: "{{ ansible_user_dir }}/.claude"  # overridable; see header
+    # The tree the VMs are meant to match. Same default as the deploy, and
+    # overridable the same way, so a test can point both at a fixture.
+    golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
 
     # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
     # resolves to nothing without an error — the repo loses its baseline silently.
@@ -45,6 +48,16 @@
       - challenge-security.md
       - scout.md
       - vue-adversary.md
+
+    # The files the deploy MIRRORS, so on a healthy host each is byte-identical
+    # to the golden checkout. settings.json is deliberately absent: it is merged
+    # into whatever the VM already has (combine recursive), so it is never
+    # byte-identical by design — the "standard's settings keys survived" assert
+    # is its equivalent. skills/ entries are directories, so the presence check
+    # is all they get here.
+    mirrored_files: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py']
+                        + house_modules | map('regex_replace', '^', 'house/') | list
+                        + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
 
   tasks:
     # ── Tier 0/1: the standard is present ────────────────────────────────────
@@ -97,6 +110,65 @@
           {{ unresolved_imports.stdout_lines | join(', ') }}.
           These resolve to nothing silently — the host has lost part of its baseline.
         success_msg: "Every @~/.claude/house/* import in CLAUDE.md resolves."
+
+    # ── ...and it is the CURRENT standard, not an old one ────────────────────
+    # Present is not the same as current, and until 2026-08-05 nothing here
+    # compared content. A host that missed a deploy kept a stale CLAUDE.md and
+    # still reported a clean 18/18: observed on vm-225/420/421/428, which carried
+    # the previous Tier 0 for hours while this playbook called them healthy. That
+    # is the exact silent-success class the rest of the file exists to catch, so
+    # it had no business being the one gap.
+    #
+    # Ordered AFTER the import check on purpose. Both fire on an edited
+    # CLAUDE.md, and "imports a module that does not exist" says more than
+    # "differs from golden" — fail-fast should surface the sharper message.
+    #
+    # Checksums come from stat on both sides, so the algorithm always matches.
+    - name: Checksum the mirrored files in the golden checkout
+      ansible.builtin.stat:
+        path: "{{ golden_src }}/{{ item }}"
+      loop: "{{ mirrored_files }}"
+      delegate_to: localhost
+      run_once: true
+      register: golden_sums
+      changed_when: false
+
+    - name: Assert the golden checkout is readable
+      ansible.builtin.assert:
+        that: golden_sums.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          Cannot compare against {{ golden_src }} — missing
+          {{ golden_sums.results | rejectattr('stat.exists')
+             | map(attribute='item') | join(', ') }}.
+          That path is the control node's checkout, not anything on the VM.
+          Clone or pull it, or pass -e golden_src=<path>.
+      run_once: true
+
+    - name: Checksum the same files on the VM
+      ansible.builtin.stat:
+        path: "{{ claude_home }}/{{ item }}"
+      loop: "{{ mirrored_files }}"
+      register: vm_sums
+      changed_when: false
+
+    - name: Assert every mirrored file matches the golden checkout
+      vars:
+        vm_pairs: "{{ mirrored_files | zip(vm_sums.results
+                      | map(attribute='stat.checksum') | list) | map('join', ':') | list }}"
+        golden_pairs: "{{ mirrored_files | zip(golden_sums.results
+                          | map(attribute='stat.checksum') | list) | map('join', ':') | list }}"
+        drifted: "{{ vm_pairs | difference(golden_pairs)
+                     | map('regex_replace', ':.*$', '') | list }}"
+      ansible.builtin.assert:
+        that: drifted | length == 0
+        fail_msg: >-
+          Out of date on {{ inventory_hostname }} — {{ drifted | join(', ') }}
+          differ from {{ golden_src }}. The files are present but are not what the
+          standard currently says, so this host is running an older baseline than
+          the rest of the fleet. Re-run deploy-claude-standard.yml.
+        success_msg: >-
+          All {{ mirrored_files | length }} mirrored files match the golden
+          checkout byte for byte.
 
     # ── settings.json ────────────────────────────────────────────────────────
     - name: Read the VM's settings.json

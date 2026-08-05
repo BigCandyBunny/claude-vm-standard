@@ -242,11 +242,19 @@ a healthy fleet. Run it after every deploy, and weekly:
 ```
 
 It checks the 23 files of the standard, that every `@~/.claude/house/*` import in `CLAUDE.md`
-resolves, that `permissions` is null, that `settings.json` kept the standard's keys, that the
-`PostToolUse` hook reads stdin rather than `$CLAUDE_TOOL_*`, that all seven tools resolve **in a
-login zsh**, that `guard.py context` exits 0 — and finally it feeds the hook a malformed `.py` and
-asserts it comes back reformatted. That last check is the only one that writes anything: one file
-under `/tmp`, removed in `always`.
+resolves, that the 18 **mirrored** files are byte-identical to the golden checkout, that
+`permissions` is null, that `settings.json` kept the standard's keys, that the `PostToolUse` hook
+reads stdin rather than `$CLAUDE_TOOL_*`, that all seven tools resolve **in a login zsh**, that
+`guard.py context` exits 0 — and finally it feeds the hook a malformed `.py` and asserts it comes
+back reformatted. That last check is the only one that writes anything: one file under `/tmp`,
+removed in `always`.
+
+The byte-identical check is newer than the rest (2026-08-05) and closes the gap the others left:
+presence is not currency. Four hosts carried the previous Tier 0 `CLAUDE.md` for hours while this
+playbook called them healthy, because every check asked whether a file *existed*, never whether it
+was the one the standard currently says. `settings.json` is excluded by design — it is merged into
+whatever the VM has, so it is never byte-identical — and `skills/` entries are directories, so they
+still get presence only.
 
 Each check is a defect that actually shipped. Six survived the 2026-07-31 migration only because
 nothing looked.
@@ -257,7 +265,7 @@ It runs `verify.yml` itself against the fixture rather than a copy of its assert
 cannot drift from what they test.
 
 ```
-ansible/tests/negative-tests.sh    # 5 passed, 0 failed
+ansible/tests/negative-tests.sh    # 6 passed, 0 failed
 ```
 
 Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose
