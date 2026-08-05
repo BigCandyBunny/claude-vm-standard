@@ -293,6 +293,31 @@
       check_mode: false
       when: tools.claude | length > 0
 
+    # `plugin install X@Y` resolves Y against the marketplaces THIS host has
+    # registered, and a freshly installed CLI has none. Until 2026-08-05 the play
+    # assumed the registration existed — true only on hosts that happened to have
+    # done it by hand, so the deploy worked everywhere it had already worked and
+    # failed on every genuinely new host. vm-222/224/226/229 all hit it, and the
+    # error names the plugin ("not found in marketplace"), which reads like a bad
+    # plugin id rather than a missing marketplace. Register first, then install.
+    - name: List registered plugin marketplaces
+      ansible.builtin.command: "{{ tools.claude }} plugin marketplace list"
+      register: marketplace_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: tools.claude | length > 0
+
+    - name: Register the official marketplace so the plugin can resolve
+      ansible.builtin.command: "{{ tools.claude }} plugin marketplace add anthropics/claude-plugins-official"
+      when:
+        - marketplace_list is not skipped
+        - "'claude-plugins-official' not in (marketplace_list.stdout | default(''))"
+        - not ansible_check_mode
+      register: marketplace_add
+      changed_when: marketplace_add.rc == 0
+      failed_when: marketplace_add.rc != 0
+
     - name: Install pyright-lsp so enabledPlugins resolves
       ansible.builtin.command: "{{ tools.claude }} plugin install pyright-lsp@claude-plugins-official"
       when:
