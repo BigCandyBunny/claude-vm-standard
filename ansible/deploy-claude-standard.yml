@@ -83,13 +83,25 @@
     # The checkout can match origin while the laptop holds unpushed work — that
     # is the drift this playbook cannot otherwise see. Only enforceable when the
     # laptop is up; when it is asleep, say so rather than pretending it passed.
+    #
+    # DIRECTION MATTERS, and until 2026-08-05 this compared HEAD to @{u} for
+    # equality, which cannot tell the two apart:
+    #   ahead  — the laptop has commits origin lacks. THE HAZARD: the VMs would
+    #            get an older standard than the machine that authors it.
+    #   behind — the laptop simply has not pulled. HARMLESS: the deploy ships the
+    #            checkout, which equals origin, so origin already carries
+    #            everything the laptop has and more.
+    # Reporting "has work that never reached GitHub" for the behind case sent us
+    # to commit and push on a laptop with nothing to commit. Count the two
+    # directions separately and fail only on the one that can actually hurt.
     - name: Ask the authoring machine whether it has unpushed work
       ansible.builtin.command:
         cmd: >-
           ssh -o BatchMode=yes -o ConnectTimeout=5 {{ golden_author_host }}
-          'cd ~/.claude && git fetch --quiet origin && printf "%s %s %s"
-          "$(git rev-parse HEAD)" "$(git rev-parse @{u})"
-          "$(git status --porcelain | wc -l | tr -d " ")"'
+          'cd ~/.claude && git fetch --quiet origin && printf "%s %s %s %s"
+          "$(git rev-list --count @{u}..HEAD)" "$(git rev-list --count HEAD..@{u})"
+          "$(git status --porcelain | wc -l | tr -d " ")"
+          "$(git rev-parse --short HEAD)"'
       delegate_to: localhost
       run_once: true
       register: author_state
@@ -101,19 +113,35 @@
     - name: Assert the authoring machine has pushed everything
       ansible.builtin.assert:
         that:
-          - author_state.stdout.split()[0] == author_state.stdout.split()[1]
+          - author_state.stdout.split()[0] | int == 0
           - author_state.stdout.split()[2] | int == 0
         fail_msg: >-
           {{ golden_author_host }} has work that never reached GitHub
-          (HEAD {{ author_state.stdout.split()[0][:7] }} vs origin
-          {{ author_state.stdout.split()[1][:7] }},
-          {{ author_state.stdout.split()[2] }} uncommitted file(s)), so the VMs
-          would get an older standard than the laptop has. Commit and push there
-          first, then `git -C {{ golden_src }} pull`.
+          ({{ author_state.stdout.split()[0] }} unpushed commit(s),
+          {{ author_state.stdout.split()[2] }} uncommitted file(s), at
+          {{ author_state.stdout.split()[3] }}), so the VMs would get an older
+          standard than the laptop has. Commit and push there first, then
+          `git -C {{ golden_src }} pull`.
       run_once: true
       when:
         - not allow_stale_source
         - author_state.rc == 0
+
+    # Behind is not a failure — see the direction note above. Still worth saying
+    # out loud, because a laptop drifting further behind is how someone edits the
+    # standard on top of a stale tree and creates the ahead case for real.
+    - name: Note when the authoring machine is merely behind
+      ansible.builtin.debug:
+        msg: >-
+          {{ golden_author_host }} is {{ author_state.stdout.split()[1] }}
+          commit(s) behind origin with nothing unpushed — not a deploy hazard,
+          since {{ golden_src }} already carries everything it has. Run
+          `git -C ~/.claude pull` there to stop the two drifting apart.
+      run_once: true
+      when:
+        - not allow_stale_source
+        - author_state.rc == 0
+        - author_state.stdout.split()[1] | int > 0
 
     - name: Warn when the authoring machine could not be reached
       ansible.builtin.debug:
