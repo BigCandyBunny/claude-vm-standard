@@ -53,6 +53,28 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 `ruff` and `pyright` are **no longer installed here** — they are prerequisites, asserted like the
 others. Proxmox template 8003 bakes them; see "Prerequisites" below.
 
+## How `claude` is meant to run: quiet, at medium effort
+
+**Non-verbose, and `effortLevel: "medium"`.** Both are the intended way to run Claude Code on every
+machine this repo touches, and neither is a per-host preference to be tuned in the moment.
+
+`effortLevel` is **enforced**: `settings.standard.json` sets `"effortLevel": "medium"`, so every
+deploy merges it in and `verify.yml` would notice if a host lost the standard's settings keys.
+Medium is the working default, not a compromise — the escalation ladder in Tier 0 already says to
+reach for a heavier tool deliberately (a subagent, `/code-challenge`, a larger fan-out) rather than
+paying for depth on every turn. Raising the floor globally buys thoroughness on the routine work
+that never needed it, and hides the moment you chose to escalate.
+
+Verbosity is **left unset**, which is the same thing as off: Claude Code's default output is already
+non-verbose, so the standard says nothing rather than writing `"verbose": false` and implying the
+setting is contested. Verbose output is a debugging mode — turn it on for a session when you are
+diagnosing a hook or a tool call, and let it lapse. A machine left permanently verbose buries the
+one line that matters in transcript noise, which is the same failure this repo keeps fixing in other
+forms: a signal that is technically present and practically invisible.
+
+If either should become an assertion rather than a convention, `verify.yml` is where it goes — it
+already parses each VM's `settings.json`.
+
 ## What it deliberately does **not** deploy
 - **`permissions`** — the laptop runs `defaultMode: "auto"`; auto-approve is a per-machine security
   choice and each VM keeps its own.
@@ -102,7 +124,7 @@ The design proved itself on 2026-08-01: `ai` was renumbered 425 → 225 to move 
 range (2xx prod, 4xx dvlp), and the fleet re-resolved on the next run with no edit anywhere. Membership
 is asked for, not recorded.
 
-Tests: `python3 -m pytest ansible/tests/test_proxmox_tag.py` (13 tests, pure functions only; the
+Tests: `python3 -m pytest ansible/tests/test_proxmox_tag.py` (25 tests, pure functions only; the
 HTTP call is exercised for real by `ansible-inventory --list`).
 
 ## Monthly updates
