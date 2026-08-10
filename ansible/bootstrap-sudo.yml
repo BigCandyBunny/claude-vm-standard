@@ -7,7 +7,7 @@
 # your input and every host fails with "Missing sudo password". Same limitation
 # that stops ssh-copy-id being driven from a session.
 #
-#   cd ~/Claude-Workspace/projects/claude-vm-standard/ansible
+#   cd ~/projects/claude-vm-standard/ansible
 #   ansible-playbook bootstrap-sudo.yml --ask-become-pass
 #
 # Why blanket NOPASSWD:ALL and not a command list: Ansible's `become` invokes

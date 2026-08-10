@@ -359,7 +359,7 @@ ansible-playbook verify.yml --limit vm-225       # one host
 a healthy fleet. Run it after every deploy, and weekly:
 
 ```
-0 6 * * 1  cd ~/Claude-Workspace/projects/claude-vm-standard/ansible && ansible-playbook verify.yml
+0 6 * * 1  cd ~/projects/claude-vm-standard/ansible && ansible-playbook verify.yml
 ```
 
 It checks the 23 files of the standard, that every `@~/.claude/house/*` import in `CLAUDE.md`

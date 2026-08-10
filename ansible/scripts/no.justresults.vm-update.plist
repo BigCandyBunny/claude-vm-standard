@@ -11,7 +11,7 @@
     <string>no.justresults.vm-update</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/leifnaess/Claude-Workspace/projects/claude-vm-standard/ansible/scripts/monthly-update.sh</string>
+        <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/monthly-update.sh</string>
     </array>
     <!-- 05:00 on the 1st of the month. Day is the calendar day, not a weekday. -->
     <key>StartCalendarInterval</key>

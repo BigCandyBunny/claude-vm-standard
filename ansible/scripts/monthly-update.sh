@@ -18,7 +18,7 @@
 #   Log:       ~/Library/Logs/claude-vm-update.log
 set -uo pipefail
 
-ANSIBLE_DIR="$HOME/Claude-Workspace/projects/claude-vm-standard/ansible"
+ANSIBLE_DIR="$HOME/projects/claude-vm-standard/ansible"
 LOG="$HOME/Library/Logs/claude-vm-update.log"
 # Appended, not prepended. Prepending put /opt/homebrew/bin's python3 ahead of
 # the one `#!/usr/bin/env python3` resolves to interactively, which broke the
