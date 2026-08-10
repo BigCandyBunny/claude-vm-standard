@@ -223,6 +223,36 @@ vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negati
 it with 5 cases — missing binary, rc=0 with no report, an empty report, a missing report directory,
 and a positive control proving the runner still accepts a real one.
 
+### The Hermes digest — 08:00 on the 1st and 15th
+
+After a successful run, `insights-report.sh` extracts the At-a-Glance section with
+`scripts/insights_summary.py` and `scp`s it to `vm-225:~/.hermes/insights-latest.md`. Hermes lives on
+`vm-225` and the report is generated on `bb`, so this is a copy, **not a symlink** — the two are
+different hosts.
+
+Hermes then delivers it via a `--no-agent` cron job, where the script's stdout is sent verbatim:
+
+```
+hermes cron create '0 8 1,15 * *' --no-agent \
+  --script hermes-insights-digest.sh --deliver telegram:<chat_id> --name 'Insights digest'
+```
+
+`0 8` is **08:00 UTC** — vm-225 runs `Etc/UTC`, so that is 10:00 Oslo, and it sits ahead of the
+08:30 learning drip in the same frame.
+
+**`--no-agent` treats empty stdout as "say nothing".** That makes silence the default failure mode:
+a dead MacMini, an expired ssh key or a failed report would all produce no file, and no message on
+the phone is indistinguishable from a quiet fortnight. So `hermes-insights-digest.sh` speaks in
+every case — it reports a missing summary, a summary older than 36 hours, and an empty one, rather
+than exiting quietly. Stale matters as much as missing: without that check a broken push leaves the
+last good file in place and every briefing looks healthy while the content silently ages.
+
+The four digest paths are covered by the same `insights-negative-tests.sh`, which asserts the script
+**said something** before it checks what it said.
+
+The push itself is deliberately non-fatal to the report run: the report succeeded, and the Hermes
+side announces its own absence rather than trusting bb's exit code.
+
 ### Inventory groups
 
 `inventory/proxmox_tag.py` emits four groups, all derived from Proxmox rather than a file:

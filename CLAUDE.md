@@ -38,6 +38,8 @@ ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM
 ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update)
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
+ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
+ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/tests/                       # test_proxmox_tag.py + the two negative-test suites
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
@@ -52,7 +54,8 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 13 tests; see §4
 ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixture, asserts verify catches it
-ansible/tests/insights-negative-tests.sh               # 5 tests; asserts the insights runner fails loudly
+ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
+python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
 
 The control node is the MacMini (`bb`). A run is **idempotent** — a second one reports `changed=0`

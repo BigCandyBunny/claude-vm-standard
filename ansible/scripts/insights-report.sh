@@ -55,4 +55,47 @@ fi
 
 log "OK: $new_report ($(wc -c < "$new_report" | tr -d ' ') bytes)"
 notify "$(basename "$new_report")" "Claude insights ready" "open ~/.claude/usage-data/report.html"
+
+# --- push the summary to Hermes (vm-225) for the 08:00 briefing -------------
+#
+# The report is generated here; Hermes runs on another host, so this is a copy
+# and not a symlink. A push failure is logged and notified but does NOT fail
+# the run -- the report itself succeeded, and the Hermes side reports its own
+# absence loudly rather than relying on this exit code.
+
+SUMMARIZER="${0:A:h}/insights_summary.py"
+# The IP, not "vm-225": that name only exists inside the Proxmox dynamic
+# inventory, which this script never loads. Confirm with
+# `ansible-inventory --host vm-225` if Hermes ever moves.
+HERMES_HOST="${HERMES_HOST:-192.0.2.25}"
+HERMES_DEST="${HERMES_DEST:-.hermes/insights-latest.md}"
+
+push_summary() {
+  [[ -f "$SUMMARIZER" ]] || { log "WARN: summarizer missing at $SUMMARIZER"; return 1; }
+
+  local staged="$WORKDIR/insights-latest.md"
+  if ! /usr/bin/python3 "$SUMMARIZER" "$new_report" >"$staged" 2>"$WORKDIR/summary.err"; then
+    log "WARN: could not summarize the report: $(<"$WORKDIR/summary.err")"
+    return 1
+  fi
+  [[ -s "$staged" ]] || { log "WARN: summarizer produced an empty file"; return 1; }
+
+  if ! scp -o BatchMode=yes -o ConnectTimeout=15 \
+        "$staged" "leif@${HERMES_HOST}:${HERMES_DEST}" >/dev/null 2>"$WORKDIR/scp.err"; then
+    log "WARN: scp to $HERMES_HOST failed: $(<"$WORKDIR/scp.err")"
+    return 1
+  fi
+
+  log "pushed summary to ${HERMES_HOST}:${HERMES_DEST} ($(wc -c <"$staged" | tr -d ' ') bytes)"
+  return 0
+}
+
+WORKDIR=$(mktemp -d) || { log "WARN: no workdir for the Hermes push"; exit 0; }
+if push_summary; then
+  :
+else
+  notify "Hermes will report it missing at 08:00" "Insights push to Hermes failed"
+fi
+rm -rf "$WORKDIR"
+
 exit 0

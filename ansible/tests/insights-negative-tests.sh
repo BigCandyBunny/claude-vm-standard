@@ -102,6 +102,53 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+
+# --- the Hermes side ---------------------------------------------------------
+#
+# hermes cron --no-agent treats empty stdout as "say nothing". Every case below
+# asserts the digest SPEAKS, because on the phone silence is indistinguishable
+# from a quiet fortnight. It exits 0 throughout — a non-zero exit would be
+# Hermes's error, not a message to Leif.
+
+DIGEST="scripts/hermes-insights-digest.sh"
+
+# digest_case <name> <expected substring> <summary-file-state>
+digest_case() {
+  local name="$1" expect="$2" state="$3" home out
+  home="$WORK/hermes-$name"
+  mkdir -p "$home/.hermes"
+
+  case "$state" in
+    missing) ;;
+    empty)   : >"$home/.hermes/insights-latest.md" ;;
+    fresh)   printf '*Claude Code insights*\nreal content\n' >"$home/.hermes/insights-latest.md" ;;
+    stale)   printf 'old content\n' >"$home/.hermes/insights-latest.md"
+             touch -t 202601010900 "$home/.hermes/insights-latest.md" ;;
+  esac
+
+  out=$(HOME="$home" bash "$DIGEST" 2>&1)
+
+  if [ -z "$out" ]; then
+    printf 'FAIL  %s\n      digest said NOTHING — Hermes would deliver silence\n' "$name"
+    FAIL=$((FAIL + 1))
+    return
+  fi
+  if ! grep -qF "$expect" <<<"$out"; then
+    printf 'FAIL  %s\n      spoke, but not the stated message\n' "$name"
+    printf '      expected to see: %s\n      got: %s\n' "$expect" "$(head -1 <<<"$out")"
+    FAIL=$((FAIL + 1))
+    return
+  fi
+  printf 'PASS  %s\n' "$name"
+  PASS=$((PASS + 1))
+}
+
+echo
+digest_case "digest reports a missing summary"  "NO REPORT ARRIVED"        missing
+digest_case "digest reports a stale summary"    "REPORT IS STALE"          stale
+digest_case "digest reports an empty summary"   "SUMMARY FILE IS EMPTY"    empty
+digest_case "digest delivers a fresh summary"   "real content"             fresh
+
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
