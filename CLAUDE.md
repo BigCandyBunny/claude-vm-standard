@@ -41,6 +41,8 @@ ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-in
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
+ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); 20 checks across 4 hosts
+ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
 ansible/tests/                       # test_proxmox_tag.py + the two negative-test suites
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```

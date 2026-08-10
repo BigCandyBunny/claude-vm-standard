@@ -271,6 +271,38 @@ The four digest paths are covered by the same `insights-negative-tests.sh`, whic
 The push itself is deliberately non-fatal to the report run: the report succeeded, and the Hermes
 side announces its own absence rather than trusting bb's exit code.
 
+### The estate watchdog
+
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 20 things across four
+hosts: every launchd agent's program still exists and last exited 0, the backup mirror is fresh,
+the six aios containers are running, `/health` answers, vm-428's disk is under 85%, the Hermes
+gateway is active with the **right `HERMES_HOME`** and all its jobs present, and Ollama is reachable
+from vm-428. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at
+07:00 UTC.
+
+Every check is there because something in its class failed silently — three agents pointing at a
+path archived on 2026-08-09, a gateway restart that disabled Telegram, a container that never
+started, an `rsync` that copied nothing. It watches itself too.
+
+**Absence means exactly one thing.** bb pushes the report on every run, including clean ones, and
+the *delivery* side decides whether to speak: problems always go out, a clean report goes out on
+Mondays as a heartbeat, and only a fresh, clean, non-Monday report is silent. A missing or >30h
+report is reported loudly, because that means the watchdog itself stopped — strictly worse news
+than anything it could have found. An earlier draft deleted the remote report on quiet days, which
+would have made "nothing to report" and "bb is dead" the same signal.
+
+**The exit code means "it ran", not "the estate is healthy."** Findings travel in the report. An
+earlier version exited non-zero on a finding, which made its own launchd record read as broken and
+meant it could never watch itself.
+
+Two bugs from its first run are worth knowing, since both are house bug classes:
+
+- `SSH="ssh -o ..."` used unquoted. **zsh does not word-split unquoted parameters**, so it looked
+  for a command literally named `ssh -o BatchMode=yes -o ConnectTimeout=15` and every remote check
+  failed for the wrong reason. It is an array now.
+- `body=$(run_checks)` ran the checks in a **subshell**, so the failure counter never came back and
+  the summary read `all clear · 0 checks, 0 problems` above a body listing 17 failures.
+
 ### The aios database backup — nightly, proved by restoring
 
 The dump itself runs on `vm-428`, where the stack lives (`~/projects/aios/scripts/aios-backup.sh`,

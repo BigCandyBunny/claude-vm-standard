@@ -1,0 +1,181 @@
+#!/bin/zsh
+# Estate watchdog — assert the unattended machinery is actually working, and
+# say so where Leif will see it.
+#
+# Runs on bb, because bb is the only host with ssh to the whole fleet. It writes
+# a report and pushes it to vm-225, where a Hermes --no-agent cron job delivers
+# it to Telegram. Same path as the insights digest, for the same reason: it is
+# the one delivery route in this estate that is proven.
+#
+# Every check here exists because something in this class failed silently:
+#
+#   launchd agents   three pointed at a path archived on 2026-08-09. One had
+#                    restarted 3830 times unheard; one had not come due yet and
+#                    would have skipped a month of patching in total silence.
+#   hermes home      `hermes gateway restart` rewrites the unit to the CLI's
+#                    default HERMES_HOME, which orphans every real job and
+#                    disables Telegram. Caused a real outage on 2026-08-10.
+#   caddy            has never started (port 443 conflict) and Docker's
+#                    restart policy does not retry a container stuck in Created.
+#   backups          rsync exits 0 having copied nothing.
+#   ollama           lives on a laptop that sleeps, and every aios summarization
+#                    path depends on it.
+#
+# Reporting rule: failures are always sent. A clean run is silent EXCEPT on the
+# weekly heartbeat day, because a watchdog that only ever speaks on failure is
+# indistinguishable from a watchdog that has stopped running.
+#
+# Author: Leif Naess
+
+set -u
+
+VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
+VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
+LAPTOP="${WATCHDOG_LAPTOP:-leif@192.0.2.16}"
+REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
+HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
+# An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
+# string here becomes a single command name and every remote check fails for
+# the wrong reason. Caught on the first run, 2026-08-10.
+typeset -a SSH
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15)
+
+typeset -a FAILURES
+typeset -i CHECKS=0
+
+# check <label> <command...> — the command's exit status is the verdict.
+check() {
+  local label="$1"; shift
+  CHECKS=$((CHECKS + 1))
+  local out
+  if out=$("$@" 2>&1); then
+    print -r -- "  ok    $label"
+  else
+    FAILURES+=("$label — ${out:-(no output)}")
+    print -r -- "  FAIL  $label — ${out:-(no output)}"
+  fi
+}
+
+# --- bb: launchd agents ----------------------------------------------------
+#
+# Asserts the program file EXISTS, not merely that the agent is registered.
+# A registered agent whose program was deleted is exactly the 2026-08-09 case:
+# launchd reports it fine and it never runs.
+
+check_agent() {
+  local label="$1"
+  local prog
+  prog=$(launchctl print "gui/$(id -u)/no.justresults.$label" 2>/dev/null \
+           | awk '/^\tprogram = /{print $3; exit}')
+  [[ -n "$prog" ]] || { echo "agent not loaded"; return 1; }
+  [[ -e "$prog" ]] || { echo "program missing: $prog"; return 1; }
+  local rc
+  rc=$(launchctl print "gui/$(id -u)/no.justresults.$label" 2>/dev/null \
+         | sed -n 's/.*last exit code = //p' | head -1)
+  case "$rc" in
+    ""|0|"(never exited)") return 0 ;;
+    *) echo "last exit code $rc"; return 1 ;;
+  esac
+}
+
+# --- checks ----------------------------------------------------------------
+
+run_checks() {
+  print -r -- "## bb — scheduled agents"
+  # estate-watchdog watches itself: its exit code now means "ran", so a non-zero
+  # here is a genuine malfunction rather than a finding it reported.
+  for a in claude-insights aios-briefing aios-status-endpoint vm-update \
+           aios-backup-pull estate-watchdog; do
+    check "$a" check_agent "$a"
+  done
+
+  print -r -- ""
+  print -r -- "## bb — backup mirror"
+  check "aios dump mirrored < 36h" bash -c '
+    newest=$(find "$HOME/backups/aios-vm428" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
+    [ -n "$newest" ] || { echo "no dump in the mirror"; exit 1; }
+    [ -s "$newest" ] || { echo "newest dump is empty"; exit 1; }
+    age=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
+    [ "$age" -le 36 ] || { echo "newest dump is ${age}h old"; exit 1; }
+    echo "$(basename "$newest") ${age}h"'
+
+  print -r -- ""
+  print -r -- "## vm-428 — aios"
+  for c in aios-app aios-postgres aios-redis aios-celery-worker aios-celery-beat aios-caddy; do
+    check "$c running" "${SSH[@]}" "$VM428" \
+      "test \"\$(docker inspect -f '{{.State.Running}}' $c 2>/dev/null)\" = true || { docker inspect -f '{{.State.Status}}: {{.State.Error}}' $c 2>/dev/null | head -c 120; exit 1; }"
+  done
+  check "aios /health" "${SSH[@]}" "$VM428" \
+    'test "$(curl -s --max-time 10 http://127.0.0.1:8000/health)" = "{\"status\":\"ok\"}"'
+  check "backup ran and verified" "${SSH[@]}" "$VM428" \
+    'read -r ts state detail < ~/.aios-backup-status 2>/dev/null || { echo "no status file"; exit 1; }
+     [ "$state" = OK ] || { echo "last backup $state: $detail"; exit 1; }
+     age=$(( ( $(date +%s) - $(date -d "$ts" +%s) ) / 3600 ))
+     [ "$age" -le 36 ] || { echo "last backup was ${age}h ago"; exit 1; }'
+  check "disk under 85%" "${SSH[@]}" "$VM428" \
+    'u=$(df -P / | awk "NR==2{print \$5}" | tr -d "%"); [ "$u" -lt 85 ] || { echo "root at ${u}%"; exit 1; }'
+
+  print -r -- ""
+  print -r -- "## vm-225 — hermes"
+  check "gateway active" "${SSH[@]}" "$VM225" 'systemctl --user is-active hermes-gateway >/dev/null'
+  # The regression that took Telegram down: a restart silently repoints this.
+  check "gateway HERMES_HOME is the real one" "${SSH[@]}" "$VM225" \
+    'grep -q "HERMES_HOME=/home/leif/projects/hermes" ~/.config/systemd/user/hermes-gateway.service'
+  check "all 4 cron jobs present" "${SSH[@]}" "$VM225" \
+    'export HERMES_HOME=/home/leif/projects/hermes
+     n=$(~/.local/bin/hermes cron list 2>/dev/null | grep -c "Name:")
+     [ "$n" -ge 4 ] || { echo "only $n job(s) in the gateway store"; exit 1; }'
+
+  print -r -- ""
+  print -r -- "## laptop — the aios LLM dependency"
+  check "ollama reachable from vm-428" "${SSH[@]}" "$VM428" \
+    'curl -sf --max-time 10 http://192.0.2.16:11434/api/tags >/dev/null'
+}
+
+# --- report ----------------------------------------------------------------
+
+# NOT body=$(run_checks): command substitution runs in a subshell, so FAILURES
+# and CHECKS would be discarded and the summary would read "all clear" over a
+# body full of failures. Observed on the first run. Redirecting a function call
+# keeps it in this shell.
+BODY_TMP=$(mktemp)
+run_checks >"$BODY_TMP"
+body=$(<"$BODY_TMP")
+rm -f "$BODY_TMP"
+failed=${#FAILURES[@]}
+stamp=$(date '+%Y-%m-%d %H:%M')
+
+{
+  if (( failed > 0 )); then
+    print -r -- "*Estate watchdog — ${failed} PROBLEM(S)*"
+    print -r -- "$stamp · ${CHECKS} checks"
+    print -r -- ""
+    for f in "${FAILURES[@]}"; do print -r -- "• $f"; done
+  else
+    print -r -- "*Estate watchdog — all clear*"
+    print -r -- "$stamp · ${CHECKS} checks, 0 problems"
+  fi
+  print -r -- ""
+  print -r -- '```'
+  print -r -- "$body"
+  print -r -- '```'
+} >"$REPORT"
+
+# ALWAYS push, even on a clean day. The decision of whether to speak belongs to
+# the Hermes side, because absence must mean exactly one thing: the report did
+# not arrive. If this script deleted the report on quiet days, "nothing to
+# report" and "bb is dead" would be the same signal on the phone -- the very
+# ambiguity this watchdog exists to remove.
+if scp -o BatchMode=yes -o ConnectTimeout=20 "$REPORT" \
+     "${VM225}:.hermes/estate-watchdog.md" >/dev/null 2>&1; then
+  print -r -- "[$stamp] ${CHECKS} checks, ${failed} failure(s), report pushed"
+  # Exit 0 even when checks failed. The exit code answers "did the watchdog
+  # run", not "is the estate healthy" -- findings travel in the report. Exiting
+  # non-zero on a finding would make this agent's own launchd record read as
+  # broken, so the watchdog could never watch itself.
+  exit 0
+else
+  print -r -- "[$stamp] WARN: ${CHECKS} checks, ${failed} failure(s), but the push to vm-225 failed"
+  /usr/bin/osascript -e "display notification \"scp to vm-225 failed\" with title \"Estate watchdog\"" 2>/dev/null
+  exit 1
+fi
