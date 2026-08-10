@@ -76,6 +76,12 @@ mtime and rsync would otherwise report a change over nothing.
 - **Hook input is JSON on stdin.** There is no `$CLAUDE_TOOL_*` environment variable. The
   `PostToolUse` autoformat read a nonexistent env var until 2026-07-31 and was a no-op the whole
   time. Verify any new hook against a live payload rather than assuming it fired.
+- **Hermes has two homes, and the CLI picks the wrong one.** The `hermes` CLI defaults to
+  `~/.hermes`; the gateway unit on `vm-225` sets `HERMES_HOME=/home/leif/projects/hermes`, where the
+  real `config.yaml`, `.env` and `cron/jobs.json` are. `hermes cron create` without exporting
+  `HERMES_HOME` writes to a store the gateway never reads — the job lists fine and never fires.
+  Worse, `hermes gateway restart` rewrites the unit to the CLI's default, which orphans the real
+  jobs and disables every messaging platform. Verified 2026-08-10, both directions.
 - **Prerequisites are asserted, not installed.** `ruff` and `pyright` included. A missing formatter
   must be a failed play, not a warning.
 

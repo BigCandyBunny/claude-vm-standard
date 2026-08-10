@@ -233,9 +233,27 @@ different hosts.
 Hermes then delivers it via a `--no-agent` cron job, where the script's stdout is sent verbatim:
 
 ```
+# HERMES_HOME is mandatory here -- see the warning below.
+export HERMES_HOME=/home/leif/projects/hermes
+cp hermes-insights-digest.sh $HERMES_HOME/scripts/
 hermes cron create '0 8 1,15 * *' --no-agent \
   --script hermes-insights-digest.sh --deliver telegram:<chat_id> --name 'Insights digest'
 ```
+
+> **`HERMES_HOME` differs between the CLI and the gateway, and nothing warns you.** The `hermes`
+> CLI defaults to `~/.hermes`; the gateway's systemd unit sets
+> `HERMES_HOME=/home/leif/projects/hermes`, which is where the real `config.yaml`, `.env` and
+> `cron/jobs.json` live. A plain `hermes cron create` therefore writes the job into a **second,
+> otherwise-empty job store that the gateway never reads** — the job is listed, looks healthy, and
+> never runs. Always export `HERMES_HOME` first, and confirm with `hermes cron list` that the three
+> pre-existing jobs appear alongside the new one. If you only see your own job, you are writing to
+> the wrong store.
+>
+> **Do not "fix" this by restarting the gateway.** `hermes gateway restart` rewrites the unit to the
+> CLI's default home (observed 2026-08-10), which silently repoints the gateway at the empty store:
+> the three real jobs stop being scheduled and every platform drops out with
+> `WARNING gateway.run: No messaging platforms enabled`. Telegram delivery stays dead until the unit
+> is put back. That outage was caused by the restart, not by the thing it was meant to fix.
 
 `0 8` is **08:00 UTC** — vm-225 runs `Etc/UTC`, so that is 10:00 Oslo, and it sits ahead of the
 08:30 learning drip in the same frame.

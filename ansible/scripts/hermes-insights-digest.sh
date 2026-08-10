@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Deliver the Claude Code insights summary at the 08:00 briefing on the 1st
-# and 15th. Installed on vm-225 at ~/.hermes/scripts/, run by:
+# and 15th. Installed on vm-225 at $HERMES_HOME/scripts/, run by:
 #
+#   export HERMES_HOME=/home/leif/projects/hermes   # NOT the CLI default ~/.hermes
 #   hermes cron create '0 8 1,15 * *' --no-agent \
 #     --script hermes-insights-digest.sh --deliver telegram:<chat_id>
+#
+# Without that export the job lands in the CLI's own store, which the gateway
+# never reads: it lists as healthy and silently never fires. See README.
 #
 # `--no-agent` means stdout is delivered verbatim and EMPTY STDOUT IS SILENT.
 # That is the trap this script exists to avoid: bb generates the summary and
