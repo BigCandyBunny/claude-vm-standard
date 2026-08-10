@@ -1,0 +1,662 @@
+<title>Portfolio Audit — BigCandyBunny</title>
+<style>
+  :root {
+    --ground:      #f2f3f5;
+    --panel:       #fbfbfc;
+    --ink:         #171a21;
+    --ink-soft:    #4c525e;
+    --ink-faint:   #838a97;
+    --rule:        #d7dade;
+    --rule-soft:   #e6e8eb;
+    --accent:      #1f4f8f;
+    --accent-soft: #dde6f2;
+    --pass:        #3f6b46;
+    --miss:        #97463c;
+    --miss-soft:   #f0e0dd;
+
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif Pro", Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+    --measure: 34rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:      #14161b;
+      --panel:       #1b1e25;
+      --ink:         #e6e8ec;
+      --ink-soft:    #a7adb8;
+      --ink-faint:   #6e7581;
+      --rule:        #2e323b;
+      --rule-soft:   #262a32;
+      --accent:      #7aa7e0;
+      --accent-soft: #22303f;
+      --pass:        #7fb188;
+      --miss:        #d58f83;
+      --miss-soft:   #382724;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground:      #14161b;
+    --panel:       #1b1e25;
+    --ink:         #e6e8ec;
+    --ink-soft:    #a7adb8;
+    --ink-faint:   #6e7581;
+    --rule:        #2e323b;
+    --rule-soft:   #262a32;
+    --accent:      #7aa7e0;
+    --accent-soft: #22303f;
+    --pass:        #7fb188;
+    --miss:        #d58f83;
+    --miss-soft:   #382724;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.62;
+    margin: 0;
+    padding: 0 1.5rem 6rem;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .doc {
+    max-width: 54rem;
+    margin: 0 auto;
+    display: grid;
+    gap: 3.25rem;
+  }
+
+  /* ---- masthead ---- */
+
+  .masthead {
+    display: grid;
+    gap: 1rem;
+    padding: 4rem 0 2rem;
+    border-bottom: 2px solid var(--ink);
+  }
+  .kicker {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.25rem;
+  }
+  h1 {
+    font-family: var(--sans);
+    font-weight: 800;
+    font-size: clamp(2.1rem, 6vw, 3.1rem);
+    line-height: 1.02;
+    letter-spacing: -0.033em;
+    text-wrap: balance;
+    margin: 0;
+  }
+  .standfirst {
+    font-size: 1.16rem;
+    line-height: 1.5;
+    color: var(--ink-soft);
+    max-width: var(--measure);
+    margin: 0;
+  }
+
+  /* ---- sections ---- */
+
+  section { display: grid; gap: 1.1rem; }
+
+  h2 {
+    font-family: var(--sans);
+    font-weight: 750;
+    font-size: 1.42rem;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    text-wrap: balance;
+    margin: 0;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 1.02rem;
+    letter-spacing: -0.008em;
+    margin: 0 0 0.3rem;
+  }
+  p { margin: 0; max-width: var(--measure); }
+  section > p + p { margin-top: -0.2rem; }
+
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  strong { font-weight: 600; color: var(--ink); }
+  code {
+    font-family: var(--mono);
+    font-size: 0.84em;
+    background: var(--rule-soft);
+    padding: 0.08em 0.34em;
+    border-radius: 2px;
+  }
+
+  /* ---- evidence figure ---- */
+
+  .evidence {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    display: grid;
+    gap: 1.5rem;
+    padding: 1.5rem;
+  }
+  .visibility { display: grid; gap: 0.75rem; }
+  .dots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .dot {
+    width: 13px; height: 13px;
+    border: 1px solid var(--rule);
+    background: transparent;
+  }
+  .dot.pub { background: var(--accent); border-color: var(--accent); }
+  .legend {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--ink-faint);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.5rem;
+  }
+
+  .scroller { overflow-x: auto; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+  }
+  caption {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding-bottom: 0.6rem;
+  }
+  th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--ink-faint);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    font-size: 0.68rem;
+    padding: 0 0.9rem 0.45rem 0;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  td {
+    padding: 0.38rem 0.9rem 0.38rem 0;
+    border-bottom: 1px solid var(--rule-soft);
+    white-space: nowrap;
+  }
+  td.name { color: var(--ink); }
+  .num { text-align: right; }
+
+  .chip {
+    display: inline-block;
+    font-size: 0.68rem;
+    padding: 0.05em 0.42em;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+  }
+  .chip.ok   { color: var(--pass); }
+  .chip.none { color: var(--miss); background: var(--miss-soft); }
+
+  /* ---- findings ---- */
+
+  .findings { display: grid; gap: 1.4rem; }
+  .finding {
+    display: grid;
+    grid-template-columns: 7.5rem 1fr;
+    gap: 0 1.5rem;
+    align-items: start;
+  }
+  .finding-label {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--miss);
+    padding-top: 0.32rem;
+    line-height: 1.4;
+  }
+  .finding p { max-width: none; }
+  .finding h3 { grid-column: 2; }
+  .finding-label + h3 { margin-top: 0; }
+
+  @media (max-width: 640px) {
+    .finding { grid-template-columns: 1fr; gap: 0.35rem; }
+    .finding h3 { grid-column: 1; }
+  }
+
+  /* ---- verdict columns ---- */
+
+  .verdicts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+  }
+  .verdict {
+    background: var(--panel);
+    padding: 1.25rem;
+    display: grid;
+    gap: 0.6rem;
+    align-content: start;
+  }
+  .verdict-head {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+  }
+  .verdict.keep .verdict-head { color: var(--pass); }
+  .verdict p { font-size: 0.95rem; color: var(--ink-soft); max-width: none; }
+  .repos {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--ink-faint);
+    line-height: 1.75;
+    word-break: break-word;
+  }
+
+  /* ---- timeline ---- */
+
+  .months { display: grid; gap: 1.75rem; }
+  .month {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    gap: 0 1.5rem;
+    align-items: start;
+  }
+  .month-n {
+    font-family: var(--sans);
+    font-weight: 800;
+    font-size: 2.4rem;
+    line-height: 0.85;
+    letter-spacing: -0.04em;
+    color: var(--accent);
+    padding-top: 0.1rem;
+  }
+  .month-n span {
+    display: block;
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    font-weight: 400;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding-top: 0.5rem;
+  }
+  .month-body { display: grid; gap: 0.5rem; }
+
+  @media (max-width: 640px) {
+    .month { grid-template-columns: 1fr; gap: 0.5rem; }
+    .month-n { font-size: 1.5rem; display: flex; align-items: baseline; gap: 0.8rem; }
+    .month-n span { padding-top: 0; }
+  }
+
+  /* ---- skills ---- */
+
+  .skills { display: grid; gap: 0; border-top: 1px solid var(--rule); }
+  .skill {
+    display: grid;
+    grid-template-columns: 13rem 1fr;
+    gap: 0 1.5rem;
+    padding: 0.95rem 0;
+    border-bottom: 1px solid var(--rule-soft);
+    align-items: baseline;
+  }
+  .skill dt {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: 0.95rem;
+    letter-spacing: -0.005em;
+  }
+  .skill dd { margin: 0; color: var(--ink-soft); font-size: 0.97rem; }
+
+  @media (max-width: 640px) {
+    .skill { grid-template-columns: 1fr; gap: 0.25rem; }
+  }
+
+  /* ---- close ---- */
+
+  .close {
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 1.25rem 1.5rem;
+    display: grid;
+    gap: 0.5rem;
+  }
+  .close p { font-size: 1.08rem; max-width: var(--measure); }
+
+  footer {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--ink-faint);
+    border-top: 1px solid var(--rule);
+    padding-top: 1rem;
+    line-height: 1.8;
+  }
+</style>
+
+<div class="doc">
+
+  <header class="masthead">
+    <div class="kicker">
+      <span>Portfolio audit</span>
+      <span>github.com/BigCandyBunny</span>
+      <span>10 August 2026</span>
+    </div>
+    <h1>Twenty-eight repositories, one of them visible</h1>
+    <p class="standfirst">
+      The engineering is there and the evidence for it is switched off. A three-month plan to
+      publish, consolidate, and put a gate on the work that already exists.
+    </p>
+  </header>
+
+  <section>
+    <h2>What the repository list actually says</h2>
+    <p>
+      Read from the GitHub API rather than the rendered page, so private repos are included in the
+      counts below. Everything that follows is derived from these numbers.
+    </p>
+
+    <div class="evidence">
+
+      <div class="visibility">
+        <div class="dots">
+          <span class="dot pub" title="homepage-app — public"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        </div>
+        <div class="legend">
+          <span>&#9632; 1 public &mdash; homepage-app</span>
+          <span>&#9633; 27 private</span>
+        </div>
+      </div>
+
+      <div class="scroller">
+        <table>
+          <caption>Thirteen most active repositories</caption>
+          <thead>
+            <tr>
+              <th scope="col">Repository</th>
+              <th scope="col">Last commit</th>
+              <th scope="col" class="num">Files</th>
+              <th scope="col" class="num">Test files</th>
+              <th scope="col">CI</th>
+              <th scope="col">Licence</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="name">CatalyzeAI</td><td>2026-07-31</td><td class="num">598</td><td class="num">109</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">trade-flow</td><td>2026-07-29</td><td class="num">471</td><td class="num">100</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">knowledge-scout</td><td>2026-03-23</td><td class="num">388</td><td class="num">67</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">aios</td><td>2026-08-07</td><td class="num">280</td><td class="num">53</td><td><span class="chip ok">2</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">AIS-OS</td><td>2026-08-09</td><td class="num">265</td><td class="num">9</td><td><span class="chip none">none</span></td><td><span class="chip ok">yes</span></td></tr>
+            <tr><td class="name">operations-predictive-mntnce</td><td>2026-08-06</td><td class="num">99</td><td class="num">34</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">homepage-app</td><td>2026-08-06</td><td class="num">68</td><td class="num">12</td><td><span class="chip ok">1</span></td><td><span class="chip ok">yes</span></td></tr>
+            <tr><td class="name">agentic-guardrails</td><td>2026-07-29</td><td class="num">60</td><td class="num">10</td><td><span class="chip ok">1</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">wiki-engine</td><td>2026-08-02</td><td class="num">46</td><td class="num">20</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">claude-config</td><td>2026-08-05</td><td class="num">136</td><td class="num">2</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">newsletter</td><td>2026-08-05</td><td class="num">25</td><td class="num">6</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">research</td><td>2026-07-29</td><td class="num">23</td><td class="num">3</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+            <tr><td class="name">claude-vm-standard</td><td>2026-08-05</td><td class="num">21</td><td class="num">2</td><td><span class="chip none">none</span></td><td><span class="chip none">none</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Three findings</h2>
+
+    <div class="findings">
+
+      <div class="finding">
+        <div class="finding-label">Visibility</div>
+        <h3>A visitor sees one TypeScript homepage</h3>
+        <p>
+          The 100-test statistical-arbitrage system, the multi-host agent estate, the guardrails
+          work &mdash; none of it is reachable. This is not a portfolio problem, it is a publication
+          problem, and it is the cheapest item on this list to fix.
+        </p>
+      </div>
+
+      <div class="finding">
+        <div class="finding-label">Depth</div>
+        <h3>The same idea restarted, three and five times over</h3>
+        <p>
+          Predictive maintenance exists three times &mdash; <code>predictive-failure-agent</code> in May,
+          <code>Predictive-maintenance-two-cases</code> and <code>operations-predictive-mntnce</code> in June.
+          Knowledge retrieval exists five times: <code>knowledge-system</code>, <code>doc-read</code>,
+          <code>knowledge-scout</code>, <code>aios-context</code>, <code>wiki-engine</code>. Each restart is the
+          previous idea rebuilt with better tooling. That reads as breadth from the inside and as
+          churn from the outside.
+        </p>
+      </div>
+
+      <div class="finding">
+        <div class="finding-label">Proof</div>
+        <h3>The quality gate is written down but not enforced</h3>
+        <p>
+          The house rules make ruff, pyright and pytest the gate. Ten of the thirteen repositories
+          above never run it on push. The tests exist in quantity; nothing anywhere proves they
+          pass. Under this repository's own governing principle &mdash; a failure must be loud &mdash;
+          an unrun test suite is the loudest silence in the estate.
+        </p>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>Which categories to carry</h2>
+    <p>
+      Two public categories, chosen for where the work is genuinely differentiated rather than where
+      it is most voluminous. The rest stays private on purpose, not by neglect.
+    </p>
+
+    <div class="verdicts">
+
+      <div class="verdict keep">
+        <div class="verdict-head">Carry &mdash; the differentiator</div>
+        <h3>Agentic reliability &amp; operations infrastructure</h3>
+        <p>
+          A working multi-host agent estate: three-tier configuration, enforcement hooks, negative
+          tests, a deploy that refuses a stale source. Very few people have built this and almost
+          nobody has published it. It is also where 2026 demand actually sits &mdash; teams are
+          discovering their agents are unreliable in production, not insufficiently clever.
+        </p>
+        <div class="repos">claude-vm-standard &middot; claude-config &middot; agentic-guardrails &middot; proxmox-estate</div>
+      </div>
+
+      <div class="verdict keep">
+        <div class="verdict-head">Carry &mdash; the domain moat</div>
+        <h3>Industrial predictive maintenance</h3>
+        <p>
+          Consolidate the three attempts into one. The differentiator is not the model &mdash; it is the
+          operational framing that comes from consulting: what happens when a sensor drops out, what
+          a false positive costs, how the alert reaches a human who can act on it.
+        </p>
+        <div class="repos">operations-predictive-mntnce &middot; predictive-failure-agent &middot; Predictive-maintenance-two-cases</div>
+      </div>
+
+      <div class="verdict">
+        <div class="verdict-head">Park &mdash; private, as an interview artifact</div>
+        <h3>Quantitative trading</h3>
+        <p>
+          Strong work, but publishing live edge is self-defeating and the category is saturated with
+          better-credentialled noise. Keep it private and screen-share it when it is worth showing.
+        </p>
+        <div class="repos">trade-flow &middot; modern-statarb &middot; yolo-carry-factor &middot; rw_api_test</div>
+      </div>
+
+      <div class="verdict">
+        <div class="verdict-head">Never public</div>
+        <h3>Business systems</h3>
+        <p>
+          Client-facing and commercially sensitive. These are business assets, not portfolio.
+          And do not start another retrieval project &mdash; that category commoditised two years ago.
+        </p>
+        <div class="repos">AIS-OS &middot; aios &middot; justresults-gtm &middot; jrc-marketing &middot; aios-context</div>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>The next three months</h2>
+    <p>
+      Sequenced deliberately: nothing in month two is worth doing before the gate from month one
+      exists to enforce it.
+    </p>
+
+    <div class="months">
+
+      <div class="month">
+        <div class="month-n">1<span>August</span></div>
+        <div class="month-body">
+          <h3>Publish and gate</h3>
+          <p>
+            Take <code>agentic-guardrails</code> and <code>claude-vm-standard</code> public. Each gets an MIT
+            licence, a README that opens with the failure it prevents, and a GitHub Actions workflow
+            running ruff, pyright and pytest with a badge.
+          </p>
+          <p>
+            The badge is the entire point: it converts &ldquo;I have tests&rdquo; into &ldquo;my tests pass,
+            verifiably, on every push.&rdquo; The README is already written &mdash; the
+            <em>Things that will bite you</em> section of the existing CLAUDE.md is the best prose in
+            the estate and belongs on the front page.
+          </p>
+        </div>
+      </div>
+
+      <div class="month">
+        <div class="month-n">2<span>September</span></div>
+        <div class="month-body">
+          <h3>Consolidate predictive maintenance</h3>
+          <p>
+            One repository, built from the best of the three, plus a public benchmark on a real
+            dataset &mdash; NASA C-MAPSS or the Case Western bearing set &mdash; so a stranger can reproduce
+            the numbers.
+          </p>
+          <p>
+            Ship a written postmortem of what the two abandoned versions got wrong. That document
+            is worth more to a reader than the code is, and it converts the churn finding above into
+            evidence of judgement.
+          </p>
+        </div>
+      </div>
+
+      <div class="month">
+        <div class="month-n">3<span>October</span></div>
+        <div class="month-body">
+          <h3>Release something</h3>
+          <p>
+            A tagged <code>v0.1.0</code> on PyPI or the GitHub Marketplace, with a changelog and semantic
+            versioning. <code>wiki-engine</code> or <code>agentic-guardrails</code> are the right size for a first
+            release.
+          </p>
+          <p>
+            Releasing forces API stability, backward-compatibility thinking, and dependency hygiene.
+            A private repository never demands any of the three.
+          </p>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>Where the coding skill actually grows</h2>
+    <p>
+      Not from more repositories. From the four things currently being skipped &mdash; each one a
+      capability that private, un-gated, single-language work structurally cannot teach.
+    </p>
+
+    <dl class="skills">
+      <div class="skill">
+        <dt>Continuous integration</dt>
+        <dd>
+          The discipline is there and the automation is not. Writing the workflow takes an
+          afternoon; living under it changes how commits get made.
+        </dd>
+      </div>
+      <div class="skill">
+        <dt>A systems language</dt>
+        <dd>
+          Go, specifically. The infrastructure work is Python-shaped by habit rather than by fit.
+          Rewriting <code>proxmox_tag.py</code> in Go teaches more about interfaces and error handling
+          than another five thousand lines of Python will.
+        </dd>
+      </div>
+      <div class="skill">
+        <dt>Evaluation engineering</dt>
+        <dd>
+          Code is tested well; model behaviour is not tested at all. An eval harness for
+          <code>agentic-guardrails</code> &mdash; adversarial cases, a regression suite, scored runs &mdash; is the
+          skill separating people who use language models from people who ship them.
+        </dd>
+      </div>
+      <div class="skill">
+        <dt>Working in public</dt>
+        <dd>
+          Issues, a changelog, answering a stranger's bug report. It is a skill, it is
+          uncomfortable, and it is the only one here that no private repository can develop.
+        </dd>
+      </div>
+    </dl>
+  </section>
+
+  <section>
+    <div class="close">
+      <h3>The single highest-leverage move</h3>
+      <p>
+        Make two repositories public this week, with CI green. Everything else on this page
+        compounds off that one act.
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    Sources: <code>gh repo list BigCandyBunny --limit 100</code> for visibility and language;
+    <code>gh api repos/&#123;repo&#125;/git/trees/HEAD?recursive=1</code> for file, test, workflow and
+    licence counts. Test-file counts match paths under <code>tests/</code>, <code>test_*.py</code>, and
+    <code>*.test.ts</code>; CI counts files under <code>.github/workflows/</code>.
+  </footer>
+
+</div>
