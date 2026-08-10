@@ -196,6 +196,33 @@ change selected a python3 without `requests`, Ansible fell back to parsing the i
 an INI file, and the run "succeeded" having done nothing. `proxmox_tag.py` is stdlib-only now, and a
 test asserts it stays that way — but the guard is what makes the failure loud rather than silent.
 
+### Scheduling — the insights report
+
+Installed on `bb` as `no.justresults.claude-insights`, running `ansible/scripts/insights-report.sh`
+at **09:07 on the 1st and 15th of each month**. It regenerates the Claude Code usage report into
+`~/.claude/usage-data/` and raises a macOS notification when it lands.
+
+```
+cp ansible/scripts/insights-report.sh ~/.claude/scripts/
+cp ansible/scripts/no.justresults.claude-insights.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.claude-insights.plist
+launchctl kickstart gui/$(id -u)/no.justresults.claude-insights   # run now
+tail -f ~/Library/Logs/claude-insights.log
+```
+
+**The 1st and 15th, not a rolling 14 days.** `StartInterval` restarts its countdown every time the
+agent is loaded, so each reboot — and this estate reboots for monthly patching — would push the next
+run further out, silently. A calendar schedule survives reboots at the cost of a 14–17 day cadence.
+
+The wrapper exists for the same reason `monthly-update.sh` does: launchd supplies almost no
+environment, and `claude` lives in `~/.local/bin`.
+
+It **asserts a new report file appeared** rather than trusting the exit code. `claude -p` returns 0
+having produced nothing if the command is unrecognised or the session data is unreadable — the same
+vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negative-tests.sh` covers
+it with 5 cases — missing binary, rc=0 with no report, an empty report, a missing report directory,
+and a positive control proving the runner still accepts a real one.
+
 ### Inventory groups
 
 `inventory/proxmox_tag.py` emits four groups, all derived from Proxmox rather than a file:
