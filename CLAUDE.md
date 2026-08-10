@@ -40,6 +40,7 @@ ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
+ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
 ansible/tests/                       # test_proxmox_tag.py + the two negative-test suites
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```

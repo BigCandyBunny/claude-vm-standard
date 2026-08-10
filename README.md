@@ -271,6 +271,30 @@ The four digest paths are covered by the same `insights-negative-tests.sh`, whic
 The push itself is deliberately non-fatal to the report run: the report succeeded, and the Hermes
 side announces its own absence rather than trusting bb's exit code.
 
+### The aios database backup — nightly, proved by restoring
+
+The dump itself runs on `vm-428`, where the stack lives (`~/projects/aios/scripts/aios-backup.sh`,
+cron `17 3 * * *` UTC). bb's part is the offsite copy: `no.justresults.aios-backup-pull` rsyncs
+`vm-428:~/backups/aios/` to `~/backups/aios-vm428/` at **06:12 Oslo**, after the dump.
+
+**bb pulls; vm-428 does not push.** vm-428 holds no ssh credential for bb (verified 2026-08-10:
+`Permission denied (publickey)`), and that is the right direction to leave it — a backup host that
+the backed-up host can write to is a backup host that a compromise of that VM can erase.
+
+Both halves refuse to pass vacuously:
+
+- The dump script restores every backup into a scratch database and compares the schema before
+  pruning. `pg_dump` can exit 0 having written a truncated archive, and a backup nobody has restored
+  is a hypothesis. `--verify-only <dump>` re-runs just that check against an older file.
+- **`pg_restore --list` does not catch truncation.** The table of contents sits at the head of a
+  custom-format archive, so listing a cut-off dump succeeds. Only the real restore catches it —
+  which is the entire argument for restoring on every run rather than listing. A negative test
+  asserts exactly this (`scripts/aios-backup-tests.sh` on vm-428, 5 cases).
+- The pull asserts a dump is present and newer than 36 hours. `rsync` exits 0 when it faithfully
+  copies nothing, so an empty or frozen mirror would otherwise read as a healthy backup.
+
+First run: 307MB database, 61MB archive, 48 seconds including the restore.
+
 ### Inventory groups
 
 `inventory/proxmox_tag.py` emits four groups, all derived from Proxmox rather than a file:

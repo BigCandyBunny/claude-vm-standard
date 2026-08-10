@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>no.justresults.aios-backup-pull</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/leifnaess/.claude/scripts/aios-backup-pull.sh</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <!-- 06:12 Oslo = 04:12 UTC, after the 03:17 UTC dump on vm-428. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>12</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/leifnaess/Library/Logs/aios-backup-pull.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/leifnaess/Library/Logs/aios-backup-pull.log</string>
+</dict>
+</plist>

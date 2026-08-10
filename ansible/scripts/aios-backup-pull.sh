@@ -1,0 +1,57 @@
+#!/bin/zsh
+# Pull the aios database backups from vm-428 to bb, so losing that VM does not
+# lose its backups. launchd job: no.justresults.aios-backup-pull.
+#
+# The pull direction is not a style choice: vm-428 holds no ssh credential for
+# bb (verified 2026-08-10, "Permission denied (publickey)"), while bb holds keys
+# for the whole fleet. Pushing would mean provisioning a new key in the wrong
+# direction -- a backup host the backed-up host can write to is also a backup
+# host that a compromise of that VM can erase.
+#
+# Loud on absence: rsync exits 0 when it faithfully copies nothing, so success
+# is asserted on a dump that is actually here and actually recent.
+#
+# Author: Leif Naess
+
+set -u
+
+SRC_HOST="${AIOS_BACKUP_SRC:-leif@192.0.2.28}"
+SRC_DIR="backups/aios/"
+DEST="${AIOS_BACKUP_DEST:-$HOME/backups/aios-vm428}"
+MAX_AGE_HOURS="${AIOS_BACKUP_MAX_AGE_HOURS:-36}"
+
+log() { print -r -- "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+notify() {
+  [[ -n "${AIOS_NO_NOTIFY:-}" ]] && return 0
+  /usr/bin/osascript -e "display notification \"$1\" with title \"$2\"" 2>/dev/null
+}
+
+fail() {
+  log "FAILED: $1"
+  notify "$1" "aios backup pull FAILED"
+  exit 1
+}
+
+mkdir -p "$DEST" || fail "cannot create $DEST"
+
+log "pulling from ${SRC_HOST}:${SRC_DIR}"
+if ! /usr/bin/rsync -az --timeout=120 -e "ssh -o BatchMode=yes -o ConnectTimeout=20" \
+      "${SRC_HOST}:${SRC_DIR}" "$DEST/" 2>/tmp/aios-pull.err; then
+  fail "rsync failed: $(</tmp/aios-pull.err)"
+fi
+
+# rsync exiting 0 says the transfer worked, not that there was anything to
+# transfer. An empty or stale mirror is the failure this check exists for.
+newest=$(/usr/bin/find "$DEST" -maxdepth 1 -name 'aios-*.dump' -type f | sort | tail -1)
+[[ -n "$newest" ]] || fail "rsync succeeded but no dump is present in $DEST"
+[[ -s "$newest" ]] || fail "newest dump is empty: $newest"
+
+age_hours=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
+if (( age_hours > MAX_AGE_HOURS )); then
+  fail "newest dump is ${age_hours}h old (limit ${MAX_AGE_HOURS}h) -- backups on vm-428 have stopped"
+fi
+
+count=$(/usr/bin/find "$DEST" -maxdepth 1 -name 'aios-*.dump' | wc -l | tr -d ' ')
+log "OK: $count dump(s) mirrored, newest $(basename "$newest") (${age_hours}h old)"
+exit 0
