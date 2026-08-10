@@ -273,16 +273,21 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 20 things across four
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 19 things across four
 hosts: every launchd agent's program still exists and last exited 0, the backup mirror is fresh,
-the six aios containers are running, `/health` answers, vm-428's disk is under 85%, the Hermes
+the five default aios containers are running, `/health` answers, vm-428's disk is under 85%, the Hermes
 gateway is active with the **right `HERMES_HOME`** and all its jobs present, and Ollama is reachable
 from vm-428. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at
 07:00 UTC.
 
 Every check is there because something in its class failed silently — three agents pointing at a
-path archived on 2026-08-09, a gateway restart that disabled Telegram, a container that never
-started, an `rsync` that copied nothing. It watches itself too.
+path archived on 2026-08-09, a gateway restart that disabled Telegram, an `rsync` that copied
+nothing. It watches itself too.
+
+It deliberately does **not** check `aios-caddy`: that service sits behind `profiles: [caddy]`, so
+`docker compose up` never starts it and its absence is correct. The first version did check it and
+reported a problem every run — an alert that is always red is an alert nobody reads, which is the
+same failure as one that never fires.
 
 **Absence means exactly one thing.** bb pushes the report on every run, including clean ones, and
 the *delivery* side decides whether to speak: problems always go out, a clean report goes out on

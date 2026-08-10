@@ -15,8 +15,6 @@
 #   hermes home      `hermes gateway restart` rewrites the unit to the CLI's
 #                    default HERMES_HOME, which orphans every real job and
 #                    disables Telegram. Caused a real outage on 2026-08-10.
-#   caddy            has never started (port 443 conflict) and Docker's
-#                    restart policy does not retry a container stuck in Created.
 #   backups          rsync exits 0 having copied nothing.
 #   ollama           lives on a laptop that sleeps, and every aios summarization
 #                    path depends on it.
@@ -101,7 +99,13 @@ run_checks() {
 
   print -r -- ""
   print -r -- "## vm-428 — aios"
-  for c in aios-app aios-postgres aios-redis aios-celery-worker aios-celery-beat aios-caddy; do
+  # NOT aios-caddy: it sits behind `profiles: [caddy]` in docker-compose.yml,
+  # so `docker compose up` never starts it and its absence is correct. The
+  # container that used to linger here was a stale object from a one-off
+  # --profile run on 2026-04-08 that failed to bind 443 (tailscaled already
+  # holds it on the tailnet address) and never ran again. Checking an opt-in
+  # service is a permanent false alarm, which is how real alerts get ignored.
+  for c in aios-app aios-postgres aios-redis aios-celery-worker aios-celery-beat; do
     check "$c running" "${SSH[@]}" "$VM428" \
       "test \"\$(docker inspect -f '{{.State.Running}}' $c 2>/dev/null)\" = true || { docker inspect -f '{{.State.Status}}: {{.State.Error}}' $c 2>/dev/null | head -c 120; exit 1; }"
   done
