@@ -130,6 +130,30 @@ run_checks() {
     'export HERMES_HOME=/home/leif/projects/hermes
      n=$(~/.local/bin/hermes cron list 2>/dev/null | grep -c "Name:")
      [ "$n" -ge 4 ] || { echo "only $n job(s) in the gateway store"; exit 1; }'
+  # The 2026-08-11 outage: a gateway restart moved the process onto
+  # hermes-agent-next/venv, which had no python-telegram-bot, so the adapter
+  # never loaded. Every job still recorded last_status: ok -- they ran fine, the
+  # delivery failed after. Jobs green and the phone silent is the worst shape a
+  # failure can take here, because the estate watchdog itself is delivered this
+  # way: the alarm and the thing it alarms about share a single point of failure.
+  # Asserting the interpreter can import telegram is the cheap direct check;
+  # the log line catches the case where the import works but the adapter still
+  # failed to construct (bad token, network).
+  check "telegram adapter loaded" "${SSH[@]}" "$VM225" \
+    'py=$(sed -n "s/^ExecStart=\([^ ]*\).*/\1/p" ~/.config/systemd/user/hermes-gateway.service)
+     [ -x "$py" ] || { echo "cannot resolve gateway interpreter from the unit"; exit 1; }
+     "$py" -c "import telegram" 2>/dev/null || { echo "gateway python cannot import telegram"; exit 1; }
+     since=$(systemctl --user show hermes-gateway -p ExecMainStartTimestamp --value)
+     journalctl --user -u hermes-gateway --since "$since" --no-pager 2>/dev/null \
+       | grep -q "adapter creation failed" && { echo "gateway came up with no telegram adapter"; exit 1; }
+     exit 0'
+  # Deliveries since THIS gateway process started -- a restart is the remediation
+  # boundary, so a fixed-and-restarted gateway stops alarming instead of nagging
+  # for a day about an outage that is already over.
+  check "no cron delivery errors" "${SSH[@]}" "$VM225" \
+    'since=$(systemctl --user show hermes-gateway -p ExecMainStartTimestamp --value)
+     n=$(journalctl --user -u hermes-gateway --since "$since" --no-pager 2>/dev/null | grep -c "delivery error")
+     [ "$n" -eq 0 ] || { echo "$n delivery error(s) since the gateway started"; exit 1; }'
 
   print -r -- ""
   print -r -- "## infer (.31) — the aios LLM dependency"
