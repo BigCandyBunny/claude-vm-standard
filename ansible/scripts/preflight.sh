@@ -1,0 +1,181 @@
+#!/bin/zsh
+# Preflight — prove every credential this estate needs BEFORE the work starts.
+#
+# Claude Code's Bash tool is non-TTY, so a missing credential does not announce
+# itself: an interactive login HANGS until the tool times out, and the timeout
+# reads as "that command did not work" rather than "I cannot authenticate here".
+# `guard.py interactive` refuses the login attempt; this is the other half —
+# finding out a turn EARLIER, so the answer is a fix command in Leif's own
+# terminal instead of a wasted round trip.
+#
+# Every check is non-interactive by construction. Nothing here ever prompts.
+#
+# Usage:
+#   preflight.sh              # all groups
+#   preflight.sh fleet github # only the named groups
+#   Groups: proxmox fleet github deploy
+#
+# Exit status: 0 only if every check passed. Any FAIL exits 1 — a preflight that
+# reports failures and exits 0 is the silent-success bug it exists to prevent.
+#
+# Author: Leif Naess
+
+set -u
+
+REPO_ROOT="${0:A:h}/.."
+GOLDEN_SRC="${PREFLIGHT_GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}"
+AUTHOR_HOST="${PREFLIGHT_AUTHOR_HOST:-bb-laptop}"
+MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-5}"
+
+typeset -a SSH
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+
+typeset -a ROWS FAILURES
+typeset -i CHECKS=0
+
+# row <status> <label> <detail>
+#
+# The detail is flattened to one line: `gh auth status` and the host list are
+# multi-line, and a table row that wraps stops being a table.
+row() {
+  local detail="${3//$'\n'/ }"
+  ROWS+=("$(printf '%-6s %-38s %s' "$1" "$2" "${detail:0:58}")")
+}
+
+# check <label> <command...> — the command's exit status is the verdict, and its
+# output is the detail. A crash is a FAIL, never a pass; see house/verification.md.
+check() {
+  local label="$1"; shift
+  CHECKS=$((CHECKS + 1))
+  local out
+  if out=$("$@" 2>&1); then
+    row "PASS" "$label" "$out"
+  else
+    FAILURES+=("$label")
+    row "FAIL" "$label" "$out"
+  fi
+}
+
+# fleet_hosts — "vm-420=192.0.2.20 ..." for every host in claude_vms.
+#
+# One definition, two callers. The first cut inlined this twice and the copies
+# would have drifted; worse, both were silenced by `2>/dev/null`, so a
+# SyntaxError in the parser reported as "0 hosts — token or API down" and sent
+# me to re-issue a Proxmox token that was never the problem. Errors are visible
+# now, and the empty case is the caller's to judge.
+#
+# NOTE: only double quotes below. This is embedded in a single-quoted shell
+# string, so an escaped quote reaches Python as a literal backslash.
+fleet_hosts() {
+  (cd "$REPO_ROOT" && ansible-inventory --list 2>/dev/null) \
+    | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+except Exception as exc:
+    print("inventory parse failed: %s" % exc, file=sys.stderr)
+    raise SystemExit(0)
+hv = d.get("_meta", {}).get("hostvars", {})
+for h in d.get("claude_vms", {}).get("hosts", []):
+    print(h + "=" + str(hv.get(h, {}).get("ansible_host", "?")))'
+}
+
+want() {
+  (( $# )) || return 0
+  [[ -z "${GROUPS_ARG}" ]] && return 0
+  [[ " ${GROUPS_ARG} " == *" $1 "* ]]
+}
+
+GROUPS_ARG="${*:-}"
+
+# --- proxmox: the inventory itself ----------------------------------------
+#
+# No API token means an EMPTY fleet, and Ansible counts "no hosts matched" as
+# success — the hazard that made monthly-update.sh refuse to run below 5 hosts.
+# So the check is on the host COUNT, never merely on the command succeeding.
+if want proxmox; then
+  check "proxmox token present" test -r "$HOME/.config/pve-token"
+
+  hosts=$(fleet_hosts)
+  count=$(print -r -- "$hosts" | wc -w | tr -d ' ')
+
+  CHECKS=$((CHECKS + 1))
+  if (( count >= MIN_HOSTS )); then
+    row "PASS" "inventory resolves ($count hosts)" "${hosts:0:60}"
+  else
+    FAILURES+=("inventory resolves")
+    row "FAIL" "inventory resolves ($count hosts)" "below floor of $MIN_HOSTS — token or API down"
+  fi
+fi
+
+# --- fleet: ssh to every claude_vms host ----------------------------------
+#
+# Echoes the exact IP per the fleet-targeting rule, so the table doubles as the
+# confirmation that the right machines are in scope.
+if want fleet; then
+  [[ -z "${hosts:-}" ]] && hosts=$(fleet_hosts)
+
+  for entry in ${=hosts}; do
+    check "ssh ${entry%%=*} (${entry#*=})" "${SSH[@]}" "leif@${entry#*=}" true
+  done
+fi
+
+# --- github: the two independent credentials ------------------------------
+#
+# `gh auth status` proves the API token; it says NOTHING about the SSH key that
+# `git push` actually uses. They fail independently, so both are checked.
+if want github; then
+  check "gh api token" gh auth status
+  check "github ssh key (git remote)" git -C "$GOLDEN_SRC" ls-remote --exit-code origin HEAD
+fi
+
+# --- deploy: the preconditions deploy-claude-standard.yml will assert ------
+#
+# Same assertions the playbook makes, run cheaply up front so a doomed deploy is
+# known now rather than after the fleet is half-touched.
+if want deploy; then
+  check "golden checkout present" test -r "$GOLDEN_SRC/CLAUDE.md"
+  # `test -z "$(git status --porcelain)"` PASSES on a missing repo: git fails,
+  # stdout is empty, and empty reads as clean. Caught by the negative test on
+  # 2026-08-11. Git's exit status has to be honoured before its output means
+  # anything — see house/verification.md §2.
+  check "golden checkout clean" bash -c \
+    "o=\$(git -C '$GOLDEN_SRC' status --porcelain) || exit 1; test -z \"\$o\""
+  check "golden checkout current" bash -c \
+    "git -C '$GOLDEN_SRC' fetch -q origin && \
+     test \"\$(git -C '$GOLDEN_SRC' rev-parse HEAD)\" = \"\$(git -C '$GOLDEN_SRC' rev-parse @{u})\""
+  check "authoring host reachable" "${SSH[@]}" "$AUTHOR_HOST" true
+  # Only the AHEAD direction can hurt: the VMs would get an older standard than
+  # the machine that authors it. Behind is harmless — origin already has more.
+  check "authoring host has pushed" "${SSH[@]}" "$AUTHOR_HOST" \
+    'cd ~/.claude && git fetch -q origin && test "$(git rev-list --count @{u}..HEAD)" -eq 0 -a "$(git status --porcelain | wc -l)" -eq 0'
+fi
+
+# --- the table ------------------------------------------------------------
+print -r -- ""
+print -r -- "PREFLIGHT  ($CHECKS checks)"
+print -r -- "------------------------------------------------------------------"
+for r in "${ROWS[@]}"; do print -r -- "$r"; done
+print -r -- "------------------------------------------------------------------"
+
+if (( ${#FAILURES} )); then
+  print -r -- "FAILED: ${#FAILURES} of $CHECKS"
+  print -r -- ""
+  print -r -- "Fix in your own terminal, then re-run — do not let the agent try these:"
+  for f in "${FAILURES[@]}"; do
+    case "$f" in
+      "gh api token")        print -r -- "  gh auth login" ;;
+      "proxmox token present") print -r -- "  # restore ~/.config/pve-token (Proxmox API token)" ;;
+      "inventory resolves")  print -r -- "  export PROXMOX_VE_API_TOKEN=... # or restore ~/.config/pve-token" ;;
+      "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;
+      "golden checkout clean") print -r -- "  git -C $GOLDEN_SRC status" ;;
+      "golden checkout current") print -r -- "  git -C $GOLDEN_SRC pull --ff-only" ;;
+      "authoring host has pushed") print -r -- "  ssh $AUTHOR_HOST 'cd ~/.claude && git status'" ;;
+      ssh\ *)                print -r -- "  ssh-add ~/.ssh/id_ed25519   # then: $f" ;;
+      *)                     print -r -- "  # $f" ;;
+    esac
+  done
+  exit 1
+fi
+
+print -r -- "ALL PASS — safe to proceed."
+exit 0
