@@ -182,6 +182,42 @@ if not hits or bad:
      [ "$age" -le 66 ] || { echo "state file is ${age}h old"; exit 1; }
      n=$(python3 -c "import json;print(len(json.load(open(\"$f\"))))" 2>/dev/null) || { echo "state file is unreadable"; exit 1; }
      [ "$n" -gt 0 ] || { echo "state file records no ids"; exit 1; }'
+  # The learning drip's recall is a pre-run script whose stdout is injected into
+  # the prompt. Two ways that fails without anything looking wrong:
+  #   printing NOTHING makes the scheduler skip the AI call entirely
+  #     (scheduler.py:2481) -- the drip does not fail, it just stops existing.
+  #   losing the history (moved output dir, renamed job) still prints a valid
+  #     "no previous lessons" line, so the drip keeps working and quietly
+  #     restarts the curriculum from lesson 1, repeating months of material.
+  # Run it exactly as Hermes does -- the gateway's own interpreter, since a .py
+  # cron script runs under sys.executable and its shebang is ignored.
+  check "lesson history collects" "${SSH[@]}" "$VM225" \
+    'py=$(sed -n "s/^ExecStart=\([^ ]*\).*/\1/p" ~/.config/systemd/user/hermes-gateway.service)
+     out=$(HERMES_HOME=/home/leif/projects/hermes "$py" /home/leif/projects/hermes/scripts/hermes_lesson_history.py 2>&1) \
+       || { echo "collector failed: $(echo "$out" | head -1)"; exit 1; }
+     [ -n "$out" ] || { echo "collector printed nothing -- the drip will be skipped entirely"; exit 1; }
+     n=$(printf "%s" "$out" | sed -n "s/^Lessons already taught (\([0-9]*\) of.*/\1/p")
+     [ -n "$n" ] && [ "$n" -ge 10 ] || { echo "only ${n:-0} lesson(s) recalled -- curriculum memory lost"; exit 1; }'
+  # A `hermes cron edit` only changes what it is passed, so recall is dropped by
+  # omission rather than by error. Asserting the wiring catches the edit; the
+  # check above catches the data.
+  check "learning drip keeps its recall" "${SSH[@]}" "$VM225" \
+    'python3 -c "
+import json, sys
+jobs = [x for x in json.load(open(\"/home/leif/projects/hermes/cron/jobs.json\"))[\"jobs\"]
+        if x[\"id\"] == \"d77296b45c30\"]
+if not jobs:
+    print(\"the learning drip job is gone\"); sys.exit(1)
+j = jobs[0]; problems = []
+if j.get(\"script\") != \"hermes_lesson_history.py\":
+    problems.append(\"script=%r\" % j.get(\"script\"))
+if j.get(\"no_agent\"):
+    problems.append(\"no_agent=True -- script output would be DELIVERED, not injected\")
+if j.get(\"context_from\") != [\"d77296b45c30\"]:
+    problems.append(\"context_from=%r\" % j.get(\"context_from\"))
+if problems:
+    print(\"; \".join(problems)); sys.exit(1)
+"'
 
   print -r -- ""
   print -r -- "## infer (.31) — the aios LLM dependency"
