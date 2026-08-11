@@ -154,6 +154,34 @@ run_checks() {
     'since=$(systemctl --user show hermes-gateway -p ExecMainStartTimestamp --value)
      n=$(journalctl --user -u hermes-gateway --since "$since" --no-pager 2>/dev/null | grep -c "delivery error")
      [ "$n" -eq 0 ] || { echo "$n delivery error(s) since the gateway started"; exit 1; }'
+  # The news digest fetches with a script now, and its silence is legitimate:
+  # empty stdout means "nothing new". That makes its worst failure invisible --
+  # if Algolia changes its response shape, the parser yields nothing, and weeks
+  # of silence read exactly like a slow news season. So assert the SHAPE the
+  # parser depends on, not merely that the host answers 200.
+  check "news digest sources parse" "${SSH[@]}" "$VM225" \
+    'python3 -c "
+import json, sys, urllib.parse, urllib.request
+u = \"https://hn.algolia.com/api/v1/search?\" + urllib.parse.urlencode(
+    {\"query\": \"AI\", \"tags\": \"story\", \"hitsPerPage\": 5})
+with urllib.request.urlopen(u, timeout=20) as r:
+    hits = json.load(r).get(\"hits\") or []
+bad = [h for h in hits if not h.get(\"objectID\") or \"title\" not in h]
+if not hits or bad:
+    print(\"algolia response shape changed -- the digest will go quiet, not fail\")
+    sys.exit(1)
+"'
+  # Proves the script itself ran, which no job status does: the state file is
+  # rewritten on every run INCLUDING a silent one, so a stale file means the
+  # script stopped executing rather than finding nothing. 66h, not 30h -- the
+  # job is weekdays-only, so Monday morning is legitimately 61h after Friday.
+  check "news digest state is fresh" "${SSH[@]}" "$VM225" \
+    'f=$HOME/.hermes/news-digest-seen.json
+     [ -s "$f" ] || { echo "no state file -- the digest has never completed a run"; exit 1; }
+     age=$(( ( $(date +%s) - $(stat -c %Y "$f") ) / 3600 ))
+     [ "$age" -le 66 ] || { echo "state file is ${age}h old"; exit 1; }
+     n=$(python3 -c "import json;print(len(json.load(open(\"$f\"))))" 2>/dev/null) || { echo "state file is unreadable"; exit 1; }
+     [ "$n" -gt 0 ] || { echo "state file records no ids"; exit 1; }'
 
   print -r -- ""
   print -r -- "## infer (.31) — the aios LLM dependency"
