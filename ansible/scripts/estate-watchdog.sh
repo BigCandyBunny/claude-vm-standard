@@ -141,6 +141,18 @@ run_checks() {
        || { echo "canary query failed: $(echo "$n" | head -1)"; exit 1; }
      case "$n" in ""|*[!0-9]*) echo "canary returned non-numeric: $(echo "$n" | head -1)"; exit 1 ;; esac
      [ "$n" -ge 2 ] || { echo "only $n of 3 known articles retrieved -- KH search has regressed"; exit 1; }'
+  # The other half. The canary above proves the corpus can be searched; this
+  # proves the agent DOES search it. On 2026-08-11 those came apart: asked to
+  # "search my personal knowledge hub", AIOS ran 19s, reported six searches,
+  # and touched the articles table zero times. A perfect corpus behind an agent
+  # that never queries it is worth nothing, and reads like a working system.
+  #
+  # Asserts index counters either side of one real agent call rather than
+  # reading the answer -- the same method that exposed the original defect, and
+  # the only one immune to a fluent wrong answer. Costs one model call and ~47s
+  # per day, which is why it is a separate script from the free SQL canary.
+  check "kh routing canary" "${SSH[@]}" "$VM428" \
+    '/home/leif/projects/aios/scripts/kh_routing_canary.sh'
 
   print -r -- ""
   print -r -- "## vm-225 — hermes"
