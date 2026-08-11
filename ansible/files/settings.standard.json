@@ -21,6 +21,10 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/guard.py review"
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/guard.py interactive"
           }
         ]
       }
