@@ -16,8 +16,9 @@
 #                    default HERMES_HOME, which orphans every real job and
 #                    disables Telegram. Caused a real outage on 2026-08-10.
 #   backups          rsync exits 0 having copied nothing.
-#   ollama           lives on a laptop that sleeps, and every aios summarization
-#                    path depends on it.
+#   ollama           every aios summarization path depends on it. It lived on a
+#                    laptop that sleeps until 2026-08-11; now VM 431 (.31), which
+#                    is always on — so a failure is a fault, not a shut lid.
 #
 # Reporting rule: failures are always sent. A clean run is silent EXCEPT on the
 # weekly heartbeat day, because a watchdog that only ever speaks on failure is
@@ -29,7 +30,7 @@ set -u
 
 VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
 VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
-LAPTOP="${WATCHDOG_LAPTOP:-leif@192.0.2.16}"
+INFER="${WATCHDOG_INFER:-192.0.2.31}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
@@ -131,9 +132,17 @@ run_checks() {
      [ "$n" -ge 4 ] || { echo "only $n job(s) in the gateway store"; exit 1; }'
 
   print -r -- ""
-  print -r -- "## laptop — the aios LLM dependency"
+  print -r -- "## infer (.31) — the aios LLM dependency"
+  # Moved off the laptop on 2026-08-11. The old check pointed at .16, whose
+  # Ollama slept with the machine; every aios summarization path went with it.
+  # VM 431 is always-on, so a failure here is now a real fault rather than the
+  # laptop being shut — which is the whole point of having moved it.
   check "ollama reachable from vm-428" "${SSH[@]}" "$VM428" \
-    'curl -sf --max-time 10 http://192.0.2.16:11434/api/tags >/dev/null'
+    'curl -sf --max-time 10 http://'"$INFER"':11434/api/tags >/dev/null'
+  # Reachability is not enough: an Ollama with no model answers /api/tags with an
+  # empty list and looks healthy while every summarization fails. Assert the model.
+  check "qwen3:8b present on infer" "${SSH[@]}" "$VM428" \
+    'curl -sf --max-time 10 http://'"$INFER"':11434/api/tags | grep -q "qwen3:8b"'
 }
 
 # --- report ----------------------------------------------------------------
