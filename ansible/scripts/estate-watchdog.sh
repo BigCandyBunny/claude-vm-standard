@@ -119,6 +119,28 @@ run_checks() {
      [ "$age" -le 36 ] || { echo "last backup was ${age}h ago"; exit 1; }'
   check "disk under 85%" "${SSH[@]}" "$VM428" \
     'u=$(df -P / | awk "NR==2{print \$5}" | tr -d "%"); [ "$u" -lt 85 ] || { echo "root at ${u}%"; exit 1; }'
+  # The only check here that asks whether an answer is CORRECT rather than
+  # whether a service is UP. On 2026-08-11 the KH said "your knowledge hub has
+  # nothing on this topic" about a corpus holding three matching articles --
+  # HTTP 200, job status ok, six reported searches, no error anywhere. Liveness
+  # checks cannot see a confident wrong answer; only a known question with a
+  # known answer can.
+  #
+  # Three of three is healthy; below two alarms, which tolerates rank drift as
+  # the corpus grows but not a retrieval failure. Verified to catch one: with
+  # the query's OR restored to AND -- the exact defect -- it returns 0.
+  #
+  # Two gaps it does NOT close, deliberately. It cannot tell whether the agent
+  # still CHOOSES to call the search tool (the other half of that day's
+  # failure); that needs an LLM call and does not belong in a free daily sweep.
+  # And it proves the data and index, not the Python path, which the repository
+  # unit tests cover.
+  check "kh retrieval canary" "${SSH[@]}" "$VM428" \
+    'n=$(docker exec -i aios-postgres psql -U aios -d aios -qtA -f - \
+           < /home/leif/projects/aios/scripts/kh_canary.sql 2>&1) \
+       || { echo "canary query failed: $(echo "$n" | head -1)"; exit 1; }
+     case "$n" in ""|*[!0-9]*) echo "canary returned non-numeric: $(echo "$n" | head -1)"; exit 1 ;; esac
+     [ "$n" -ge 2 ] || { echo "only $n of 3 known articles retrieved -- KH search has regressed"; exit 1; }'
 
   print -r -- ""
   print -r -- "## vm-225 — hermes"
