@@ -43,7 +43,7 @@ GH="${WATCHDOG_GH:-/opt/homebrew/bin/gh}"
 # "every repo with a ci.yml", so that a repo losing its workflow is a FAILURE
 # here rather than silently dropping out of the check.
 typeset -a CI_REPOS
-CI_REPOS=(${=WATCHDOG_CI_REPOS:-aios homepage-app})
+CI_REPOS=(${=WATCHDOG_CI_REPOS:-aios homepage-app agentic-guardrails})
 
 # justresults.no analytics — self-hosted Plausible, reached over its public
 # hostname (it runs on the ML350 under Coolify behind a Cloudflare Tunnel, not
