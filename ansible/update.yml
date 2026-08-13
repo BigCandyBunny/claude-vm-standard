@@ -75,6 +75,28 @@
           become: true
           register: apt_upgrade
 
+        # Claude Code is NOT pinned, deliberately. uv pins because the product
+        # must be reproducible; this is a tool that writes code the gate then
+        # checks, so its drift is bounded by CI rather than by a lockfile — and
+        # pinning something that ships fixes continuously means choosing
+        # yesterday's bugs on purpose. What is wanted is not version equality
+        # but a bound on how stale any host gets, which is this: one month.
+        #
+        # A login zsh, because ~/.local/bin is on PATH via ~/.zprofile and a
+        # bare `claude` would otherwise not resolve.
+        #
+        # failed_when: false — a host without Claude Code installed is not a
+        # patching failure, and this playbook reports rather than aborts. The
+        # watchdog is what says a host is missing it.
+        - name: Update Claude Code
+          ansible.builtin.shell:
+            cmd: zsh -lc 'command -v claude >/dev/null 2>&1 && claude update 2>&1 || echo "not installed"'
+          register: claude_update
+          changed_when: >-
+            claude_update.stdout is search('updated|installed')
+            and not (claude_update.stdout is search('not installed'))
+          failed_when: false
+
         - name: Check whether a reboot is required
           ansible.builtin.stat:
             path: /var/run/reboot-required
@@ -115,6 +137,9 @@
             did_reboot_now: "{{ (did_reboot is changed) | bool }}"
             reboot_still_needed: "{{ (reboot_required.stat.exists | default(false) and did_reboot is not changed) | bool }}"
             system_state: "{{ post_reboot_state.stdout | default('not rebooted') }}"
+            claude_version: >-
+              {{ (claude_update.stdout | default('') | regex_search('[0-9]+\.[0-9]+\.[0-9]+'))
+                 | default('absent', true) }}
 
       rescue:
         - name: Record the failure instead of aborting the run

@@ -54,6 +54,13 @@ PLAUSIBLE_BEACON="${WATCHDOG_PLAUSIBLE_BEACON:-/js/script.tagged-events.outbound
 # Same convention as the Proxmox token: a mode-600 file, not an env var, because
 # launchd hands this agent almost no environment.
 PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-token}"
+
+# Hosts carrying the Claude standard. Hardcoded rather than read from the
+# Proxmox inventory on purpose: that needs an API token and ansible on PATH,
+# neither of which launchd hands this agent, and a watchdog that cannot run is
+# worse than one that needs an edit when the fleet changes.
+typeset -a CLAUDE_HOSTS
+CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.26 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28 192.0.2.31})
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -250,6 +257,65 @@ check_analytics_stats() {
   echo "7d: ${visitors} visitors, ${pageviews} pageviews"
 }
 
+# --- Claude Code versions --------------------------------------------------
+#
+# Reports the spread; fails only on ABSENCE. Version equality is a proxy for the
+# thing that matters -- does the standard's machinery still work on whatever is
+# installed -- and making divergence itself a failure would go red every time a
+# release lands, in the window before the monthly update.yml run closes it. An
+# alert that is red by design is one nobody reads.
+#
+# A host with NO claude is different in kind: the hooks, skills and slash
+# commands the standard deploys there do nothing at all, silently. vm-431 sat in
+# claude_vms in exactly that state until 2026-08-13.
+#
+# A login zsh, because ~/.local/bin reaches PATH via ~/.zprofile.
+
+check_claude_versions() {
+  local host out ver
+  local -a missing unreachable
+  typeset -A seen
+
+  for host in "${CLAUDE_HOSTS[@]}"; do
+    out=$("${SSH[@]}" "leif@$host" 'zsh -lc "claude --version" 2>/dev/null' 2>/dev/null) || {
+      unreachable+=("$host"); continue; }
+    # Via an array, not ${${(f)out}[1]}: subscripting a SCALAR in zsh yields a
+    # character, so that returned "2" for every host and the fleet reported as
+    # aligned on a version that does not exist.
+    local -a lines
+    lines=(${(f)out})
+    ver="${lines[1]%% *}"
+    if [[ -z "$ver" ]]; then
+      missing+=("$host")
+    else
+      seen[$ver]=$(( ${seen[$ver]:-0} + 1 ))
+    fi
+  done
+
+  # Sorted so the line is stable between runs; an unstable line reads as change.
+  local -a parts
+  for ver in ${(ko)seen}; do parts+=("$ver x${seen[$ver]}"); done
+  local summary="${(j:, :)parts}"
+
+  if (( ${#missing[@]} > 0 )); then
+    echo "claude not installed on ${(j:, :)missing}${summary:+ (fleet: $summary)}"
+    return 1
+  fi
+  if (( ${#unreachable[@]} > 0 )); then
+    echo "unreachable: ${(j:, :)unreachable}${summary:+ (fleet: $summary)}"
+    return 1
+  fi
+  # One version is alignment; more is drift worth seeing, not worth alarming on.
+  # The count already rides in $summary as "2.1.231 x9", so no second lookup —
+  # the nested subscript that needed is not valid zsh under `set -u`.
+  if (( ${#parts[@]} == 1 )); then
+    echo "aligned: $summary"
+  else
+    echo "drift: $summary"
+  fi
+  return 0
+}
+
 # --- checks ----------------------------------------------------------------
 
 run_checks() {
@@ -266,6 +332,10 @@ run_checks() {
   for r in "${CI_REPOS[@]}"; do
     check "ci: $r" check_ci "$r"
   done
+
+  print -r -- ""
+  print -r -- "## fleet — Claude Code"
+  check "claude installed everywhere" check_claude_versions
 
   print -r -- ""
   print -r -- "## justresults.no — analytics"
