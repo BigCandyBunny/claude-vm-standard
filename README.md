@@ -273,12 +273,47 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 19 things across four
-hosts: every launchd agent's program still exists and last exited 0, the backup mirror is fresh,
-the five default aios containers are running, `/health` answers, vm-428's disk is under 85%, the Hermes
-gateway is active with the **right `HERMES_HOME`** and all its jobs present, and Ollama is reachable
-from vm-428. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at
-07:00 UTC.
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 33 things across four
+hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
+backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
+disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
+present, and Ollama is reachable from vm-428. It pushes the report to vm-225, where
+`hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
+
+Deploy it the same way as the insights report — the script is run from `~/.claude/scripts/`, not
+from this checkout:
+
+```
+cp ansible/scripts/estate-watchdog.sh ~/.claude/scripts/
+~/.claude/scripts/estate-watchdog.sh          # run it once and read the report
+ansible/tests/ci-watchdog-tests.sh            # 5 tests
+ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
+```
+
+**CI gates** (added 2026-08-13). The latest run of every *active* workflow on each listed repo's
+default branch. aios CI was red on every run for a week and nothing surfaced it, because both jobs
+died during dependency install and no gate ever executed. Three things this check learned the hard
+way: the default branch is read from the API, never assumed (four repos here are still `master`);
+only workflows that still exist are judged, because deleting a workflow does not delete its runs and
+`deploy.yml` went on reporting red after removal; and "no run at all" is a failure, since an absent
+gate reads as green to anyone glancing at the repo page. `CI_REPOS` is an explicit list rather than
+"every repo with a ci.yml", so a repo losing its workflow fails here instead of dropping out.
+
+**justresults.no analytics** (added 2026-08-13). Self-hosted Plausible. The fragile part is not the
+analytics host but the *page*: a frontend deploy that drops the script tag leaves Plausible perfectly
+healthy and collecting nothing, and the dashboard then reads zero — indistinguishable from a quiet
+week, and invisible to any check pointed at the analytics host alone. So it asserts the beacon
+serves 200 **and** that the served page still references that exact URL with the right
+`data-domain`, then reports visitors and pageviews. Read-only by construction: proving ingest works
+means POSTing to `/api/event`, which writes a real synthetic pageview into production stats and must
+never happen on a schedule. The API key lives in `~/.config/plausible-token` (mode 600, bare token
+or `KEY=value`); without it the stats line prints as `info` rather than registering as a check,
+because a check that cannot answer must not report ok.
+
+**Successful checks print their evidence**, not just a tick — `7d: 9 visitors, 14 pageviews`,
+`main green (CI)`, `aios-2026-08-13.dump 12h`. The first version discarded a passing check's output,
+so the report asserted things were fine without ever saying what it measured, and a number nobody
+sees is a number nobody can notice halving.
 
 Every check is there because something in its class failed silently — three agents pointing at a
 path archived on 2026-08-09, a gateway restart that disabled Telegram, an `rsync` that copied

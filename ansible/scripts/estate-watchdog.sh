@@ -70,7 +70,12 @@ check() {
   CHECKS=$((CHECKS + 1))
   local out
   if out=$("$@" 2>&1); then
-    print -r -- "  ok    $label"
+    # Print the detail on success too. Checks already return their evidence —
+    # "7d: 9 visitors, 14 pageviews", "aios-2026-08-13.dump 12h", "main green
+    # (CI)" — and this discarded all of it, so the report said a thing was fine
+    # without ever saying what it measured. A number nobody sees is a number
+    # nobody can notice halving.
+    print -r -- "  ok    $label${out:+ — $out}"
   else
     FAILURES+=("$label — ${out:-(no output)}")
     print -r -- "  FAIL  $label — ${out:-(no output)}"
