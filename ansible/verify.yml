@@ -38,6 +38,11 @@
       - typescript.md
       - verification.md
     golden_skills: [adversary, code-challenge, sdd-start, storm-research]
+    # Slash commands are MIRRORED (delete: true), so unlike skills/ they get the
+    # byte-identical check as well as the presence one. /sprint not existing on a
+    # host is silent in the worst way: the command simply is not offered, and the
+    # SDD workflow the repo's CLAUDE.md describes cannot be run at all.
+    golden_commands: [sprint.md]
     # Asserted as a subset: the agents sync is additive, so each VM keeps its own.
     golden_agents:
       - adversary.md
@@ -57,6 +62,7 @@
     # is all they get here.
     mirrored_files: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py']
                         + house_modules | map('regex_replace', '^', 'house/') | list
+                        + golden_commands | map('regex_replace', '^', 'commands/') | list
                         + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
 
   tasks:
@@ -67,6 +73,7 @@
       loop: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py', 'settings.json']
                 + house_modules | map('regex_replace', '^', 'house/') | list
                 + golden_skills | map('regex_replace', '^', 'skills/') | list
+                + golden_commands | map('regex_replace', '^', 'commands/') | list
                 + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
       register: standard_files
       changed_when: false
@@ -82,7 +89,7 @@
         success_msg: >-
           All {{ standard_files.results | length }} files of the standard present
           ({{ house_modules | length }} house modules, {{ golden_skills | length }} skills,
-          {{ golden_agents | length }} agents).
+          {{ golden_commands | length }} commands, {{ golden_agents | length }} agents).
 
     # The failure that started all of this: a project CLAUDE.md imports
     # @~/.claude/house/python.md, and on a host without house/ that import

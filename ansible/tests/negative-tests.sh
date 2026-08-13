@@ -28,7 +28,7 @@ trap cleanup EXIT
 # Build a fixture that would pass every check up to the toolchain probe.
 build_fixture() {
   rm -rf "$FIXTURE"
-  mkdir -p "$FIXTURE"/{house,hooks,skills,agents}
+  mkdir -p "$FIXTURE"/{house,hooks,skills,agents,commands}
   cp "$GOLDEN/CLAUDE.md"           "$FIXTURE/CLAUDE.md"
   cp "$GOLDEN/hooks/guard.py"      "$FIXTURE/hooks/guard.py"
   cp "$GOLDEN/statusline-command.sh" "$FIXTURE/statusline-command.sh" 2>/dev/null \
@@ -38,6 +38,7 @@ build_fixture() {
   for s in adversary code-challenge sdd-start storm-research; do
     cp -R "$GOLDEN/skills/$s" "$FIXTURE/skills/$s"
   done
+  cp "$GOLDEN"/commands/*.md       "$FIXTURE/commands/"
   cp files/settings.standard.json "$FIXTURE/settings.json"
 }
 
@@ -81,7 +82,14 @@ build_fixture
 printf '\n@~/.claude/house/nonexistent.md\n' >>"$FIXTURE/CLAUDE.md"
 run_case "dangling house import is caught" "imports house modules that do not exist"
 
-# 3. permissions must never be deployed (migration decision D2).
+# 3. A missing slash command. /sprint is user-global as of 2026-08-13, and the
+#    SDD workflow every adopting repo's CLAUDE.md describes is unrunnable without
+#    it. Absent, it is silent: the command is simply not offered.
+build_fixture
+rm -f "$FIXTURE/commands/sprint.md"
+run_case "missing slash command is caught" "Missing from"
+
+# 5. permissions must never be deployed (migration decision D2).
 build_fixture
 python3 - "$FIXTURE/settings.json" <<'PY'
 import json, sys
@@ -105,7 +113,7 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 run_case "hook reading \$CLAUDE_TOOL_* is caught" "does not read"
 
-# 5. A settings.json that lost the standard's keys in a bad merge.
+# 6. A settings.json that lost the standard's keys in a bad merge.
 build_fixture
 python3 - "$FIXTURE/settings.json" <<'PY'
 import json, sys
@@ -116,7 +124,7 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 run_case "settings.json missing standard keys is caught" "missing standard keys"
 
-# 6. A file that is present but STALE. The gap found on 2026-08-05: four hosts
+# 7. A file that is present but STALE. The gap found on 2026-08-05: four hosts
 #    carried the previous Tier 0 CLAUDE.md and verify reported them fully
 #    healthy, because nothing compared content to the golden checkout. Edit a
 #    house module rather than CLAUDE.md — an edited CLAUDE.md would trip the

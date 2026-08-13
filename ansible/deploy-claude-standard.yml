@@ -263,6 +263,18 @@
           - "--checksum"
           - "--exclude=__pycache__"
 
+    - name: Mirror the user-global commands/ (project-local commands untouched)
+      ansible.posix.synchronize:
+        src: "{{ golden_src }}/commands/"
+        dest: "{{ claude_home }}/commands/"
+        delete: true
+        recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
+        rsync_opts:
+          - "--checksum"
+          - "--exclude=__pycache__"
+
     - name: Sync agents/ additively (leaves each VM's own agents in place)
       ansible.posix.synchronize:
         src: "{{ golden_src }}/agents/"
