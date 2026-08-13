@@ -238,7 +238,12 @@
     - name: Resolve the toolchain in a login zsh
       ansible.builtin.command:
         cmd: zsh -lc "command -v {{ item }}"
-      loop: [ruff, pyright, claude, python3, jq, git, rsync]
+      # `make` because the CI gate every adopting repo declares is `make check`,
+      # and guard.py ci EXECUTES it before a push. Missing, the hook exits 127
+      # and blocks every push blaming the gate rather than the absent tool.
+      # It was absent on all three dvlp hosts -- the ones where development
+      # actually happens -- for the whole day the gate shipped.
+      loop: [ruff, pyright, claude, make, python3, jq, git, rsync]
       register: login_shell_probe
       changed_when: false
       check_mode: false
