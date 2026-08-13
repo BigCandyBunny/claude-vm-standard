@@ -32,6 +32,28 @@ VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
 VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
 INFER="${WATCHDOG_INFER:-192.0.2.31}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
+
+# Absolute path: launchd hands this agent PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
+# a bare `gh` is not found. Verified 2026-08-13 that gh's keyring auth DOES work
+# from a stripped environment, so no token needs to live in a file for this.
+GH="${WATCHDOG_GH:-/opt/homebrew/bin/gh}"
+
+# Repos expected to hold a green gate. This list is the rollout, and it grows as
+# `/ci-standard scaffold` lands each repo — deliberately explicit rather than
+# "every repo with a ci.yml", so that a repo losing its workflow is a FAILURE
+# here rather than silently dropping out of the check.
+typeset -a CI_REPOS
+CI_REPOS=(${=WATCHDOG_CI_REPOS:-aios homepage-app})
+
+# justresults.no analytics — self-hosted Plausible, reached over its public
+# hostname (it runs on the ML350 under Coolify behind a Cloudflare Tunnel, not
+# in the Proxmox estate, so there is no LAN path to it).
+PLAUSIBLE_URL="${WATCHDOG_PLAUSIBLE_URL:-https://analytics.justresults.no}"
+PLAUSIBLE_SITE="${WATCHDOG_PLAUSIBLE_SITE:-justresults.no}"
+PLAUSIBLE_BEACON="${WATCHDOG_PLAUSIBLE_BEACON:-/js/script.tagged-events.outbound-links.js}"
+# Same convention as the Proxmox token: a mode-600 file, not an env var, because
+# launchd hands this agent almost no environment.
+PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-token}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -77,6 +99,152 @@ check_agent() {
   esac
 }
 
+# --- CI health -------------------------------------------------------------
+#
+# aios CI was red on EVERY run from 2026-08-07 to 2026-08-13 and nothing said so.
+# Both jobs were dying during dependency install, so no lint, type check or test
+# had actually executed on any commit for a week; when they finally ran they
+# immediately found a real production bug. GitHub had been emailing about it the
+# whole time, which is precisely the evidence that email is not a channel here.
+#
+# Checks the DEFAULT branch, read from the API rather than assumed: four repos in
+# this estate still default to `master`, and hardcoding `main` is the same bug
+# the review guard once shipped.
+
+check_ci() {
+  local repo="$1"
+  local slug="BigCandyBunny/$repo"
+  local branch run conclusion run_state created age
+
+  branch=$("$GH" api "repos/$slug" --jq .default_branch 2>&1) || {
+    echo "cannot reach GitHub: ${branch:0:80}"; return 1; }
+
+  # Only workflows that STILL EXIST and are enabled. Deleting a workflow does not
+  # delete its runs, so aios kept reporting "Deploy failure" after deploy.yml was
+  # removed on 2026-08-13 — a permanent false alarm about a file that is gone,
+  # which is the precise way a watchdog earns the right to be ignored.
+  local active
+  active=$("$GH" api "repos/$slug/actions/workflows" \
+             --jq '[.workflows[] | select(.state == "active") | .name] | join(";")' 2>&1) || {
+    echo "cannot list workflows: ${active:0:80}"; return 1; }
+  [[ -n "$active" ]] || { echo "no workflows defined on $branch"; return 1; }
+
+  # Latest run PER WORKFLOW, not the newest run overall. aios has two workflows,
+  # and on 2026-08-13 a red Deploy sat on top of a green CI from the same commit
+  # -- reporting only the newest would have said "main is failure" about a gate
+  # that had just passed. A verdict that names no workflow is not a lead.
+  run=$("$GH" run list --repo "$slug" --branch "$branch" --limit 30 \
+          --json name,conclusion,status,createdAt \
+          --jq 'group_by(.name) | map(sort_by(.createdAt) | last)
+                | map("\(.name)|\(.conclusion)|\(.status)|\(.createdAt)") | join(";")' 2>&1) || {
+    echo "gh run list failed: ${run:0:80}"; return 1; }
+
+  # No runs at all on the default branch means the workflow is missing, disabled,
+  # or filtered to branches that never fire — all of which read as "green" to
+  # anyone glancing at the repo, and none of which are.
+  [[ -n "$run" && "$run" != "null|null|null|null" ]] || {
+    echo "no CI run on $branch — workflow missing or never triggered"; return 1; }
+
+  # Only the names not already declared at the top of the function: re-declaring
+  # an existing local with `local` makes zsh echo the assignment into stdout,
+  # which lands in the report as noise.
+  local -a bad ok_wf
+  local entry name
+  for entry in ${(s.;.)run}; do
+    name="${entry%%|*}"; entry="${entry#*|}"
+    # Skip runs belonging to a workflow that no longer exists.
+    [[ ";$active;" == *";$name;"* ]] || continue
+    conclusion="${entry%%|*}"; entry="${entry#*|}"
+    # `status` is read-only in zsh, hence run_state — assigning to it silently
+    # aborted the whole function on every repo. Found by testing it standalone.
+    run_state="${entry%%|*}"; created="${entry#*|}"
+
+    if [[ "$run_state" != "completed" ]]; then
+      ok_wf+=("$name:$run_state")
+      continue
+    fi
+    if [[ "$conclusion" == "success" ]]; then
+      ok_wf+=("$name")
+    else
+      age=$(( ( $(date +%s) - $(date -j -f "%Y-%m-%dT%H:%M:%SZ" "$created" +%s 2>/dev/null || echo 0) ) / 86400 ))
+      bad+=("$name $conclusion ${age}d")
+    fi
+  done
+
+  if (( ${#bad[@]} > 0 )); then
+    echo "$branch — ${(j:, :)bad}"
+    return 1
+  fi
+  # Every run filtered out means the active workflows have never run on this
+  # branch. Silence is not success.
+  (( ${#ok_wf[@]} > 0 )) || {
+    echo "no run on $branch for any active workflow"; return 1; }
+  echo "$branch green (${(j:, :)ok_wf})"
+  return 0
+}
+
+# --- justresults.no analytics ----------------------------------------------
+#
+# The failure worth catching is not "few visitors" -- it is the beacon silently
+# not loading, after which the dashboard reads zero and a broken site is
+# indistinguishable from a quiet week. So the health check is separate from, and
+# louder than, the number.
+#
+# Deliberately READ-ONLY. An earlier manual probe POSTed to /api/event to prove
+# ingest works, which wrote a real synthetic pageview into production stats.
+# Doing that on a schedule would corrupt the very numbers this is here to watch.
+
+check_analytics_beacon() {
+  local code
+  code=$(curl -sS -o /tmp/.plausible-beacon.js -w '%{http_code}' --max-time 20 \
+           "${PLAUSIBLE_URL}${PLAUSIBLE_BEACON}" 2>&1) || {
+    echo "cannot reach $PLAUSIBLE_URL"; return 1; }
+  [[ "$code" == "200" ]] || { echo "beacon returned HTTP $code"; return 1; }
+  # A 200 serving an empty body would otherwise read as healthy.
+  [[ -s /tmp/.plausible-beacon.js ]] || { echo "beacon is empty"; return 1; }
+  rm -f /tmp/.plausible-beacon.js
+  echo "beacon 200"
+}
+
+# Asserts the page still REFERENCES the beacon. A deploy that drops the script
+# tag leaves Plausible itself perfectly healthy and collecting nothing, which no
+# check against the analytics host alone could ever see.
+check_analytics_wired() {
+  local body
+  body=$(curl -sS --max-time 20 "https://www.${PLAUSIBLE_SITE}/" 2>&1) || {
+    echo "cannot fetch the site"; return 1; }
+  [[ "$body" == *"${PLAUSIBLE_URL}${PLAUSIBLE_BEACON}"* ]] || {
+    echo "the served page no longer loads the beacon"; return 1; }
+  [[ "$body" == *"data-domain=\"${PLAUSIBLE_SITE}\""* ]] || {
+    echo "beacon present but data-domain is wrong or missing"; return 1; }
+  echo "script tag present"
+}
+
+# The number itself. Needs an API key; without one this is NOT registered as a
+# check at all -- a check that cannot answer must not report ok, and one that
+# can never pass until a human does something would just be muted.
+check_analytics_stats() {
+  local token out visitors pageviews
+  # Accept either a bare token or `PLAUSIBLE_TOKEN=...` — the .env habit is the
+  # natural way to write this file, and a KEY= prefix smuggled into the
+  # Authorization header fails as a 401, which looks exactly like a bad token.
+  # Also strips quotes and the trailing newline every editor adds.
+  token=$(sed -E -e "/^[[:space:]]*(#|$)/d" \
+                 -e "s/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=//" \
+                 -e "s/^[\"']//" -e "s/[\"'][[:space:]]*$//" \
+                 -e "s/[[:space:]]+$//" \
+                 "$PLAUSIBLE_TOKEN_FILE" 2>/dev/null | head -1)
+  [[ -n "$token" ]] || { echo "no token in $PLAUSIBLE_TOKEN_FILE"; return 1; }
+  out=$(curl -sS --max-time 20 -H "Authorization: Bearer ${token}" \
+          "${PLAUSIBLE_URL}/api/v1/stats/aggregate?site_id=${PLAUSIBLE_SITE}&period=7d&metrics=visitors,pageviews" 2>&1) || {
+    echo "stats API unreachable"; return 1; }
+  visitors=$(print -r -- "$out" | sed -n 's/.*"visitors":{"value":\([0-9]*\).*/\1/p')
+  pageviews=$(print -r -- "$out" | sed -n 's/.*"pageviews":{"value":\([0-9]*\).*/\1/p')
+  # An error body parses to empty, which must not read as "0 visitors".
+  [[ -n "$visitors" ]] || { echo "unparseable stats response: ${out:0:90}"; return 1; }
+  echo "7d: ${visitors} visitors, ${pageviews} pageviews"
+}
+
 # --- checks ----------------------------------------------------------------
 
 run_checks() {
@@ -87,6 +255,23 @@ run_checks() {
            aios-backup-pull estate-watchdog; do
     check "$a" check_agent "$a"
   done
+
+  print -r -- ""
+  print -r -- "## GitHub — CI gates"
+  for r in "${CI_REPOS[@]}"; do
+    check "ci: $r" check_ci "$r"
+  done
+
+  print -r -- ""
+  print -r -- "## justresults.no — analytics"
+  check "plausible beacon reachable" check_analytics_beacon
+  check "site still loads the beacon" check_analytics_wired
+  if [[ -r "$PLAUSIBLE_TOKEN_FILE" ]]; then
+    check "plausible stats" check_analytics_stats
+  else
+    # Stated, not skipped silently: an absent number must not look like a zero.
+    print -r -- "  info  plausible stats — no API key at $PLAUSIBLE_TOKEN_FILE"
+  fi
 
   print -r -- ""
   print -r -- "## bb — backup mirror"
