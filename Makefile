@@ -32,6 +32,7 @@ syntax:
 test:
 	python3 -m pytest ansible/tests/test_proxmox_tag.py ansible/tests/test_insights_summary.py -q
 	ansible/tests/shell-negative-tests.sh
+	ansible/tests/digest-negative-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml
@@ -55,10 +56,10 @@ deps:
 #                         exercises (scripts/insights-report.sh) hardcodes
 #                         /Users/leifnaess/.local/bin/claude, and the test itself
 #                         uses BSD `sed -i ''`, which GNU sed reads as a filename
-#                         ("sed: can't read s|^REPORT_DIR=..."). Its 4 digest
-#                         cases DO pass on Linux; only the 5 runner cases cannot.
-#                         Splitting the suite so the portable half joins the gate
-#                         is worth doing and is not this change.
+#                         ("sed: can't read s|^REPORT_DIR=..."). Its portable
+#                         half left on 2026-08-14 for digest-negative-tests.sh,
+#                         which is in `check` above; the 5 runner cases that
+#                         remain here still cannot run on a runner.
 #
 # `check-all` is what to run before a release or after touching verify.yml.
 check-fleet:

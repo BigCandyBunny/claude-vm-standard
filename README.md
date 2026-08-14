@@ -95,7 +95,8 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then `test_proxmox_tag.py`, `test_insights_summary.py` and `shell-negative-tests.sh`.
+playbook, then `test_proxmox_tag.py`, `test_insights_summary.py`, `shell-negative-tests.sh` and
+`digest-negative-tests.sh`.
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
 
@@ -105,9 +106,9 @@ VMs, asserting that an unreachable host **fails** — on a GitHub runner every h
 it would go red for the one reason that proves nothing; and `insights-negative-tests.sh` is
 macOS-only, which the first CI run demonstrated rather than anyone assuming. That suite exercises
 `scripts/insights-report.sh`, which hardcodes `/Users/leifnaess/.local/bin/claude`, and the test
-itself uses BSD `sed -i ''` — GNU sed reads the expression as a filename. Its 4 digest cases *do*
-pass on Linux; splitting the portable half back into the gate is worth doing and was not part of
-adding CI.
+itself uses BSD `sed -i ''` — GNU sed reads the expression as a filename. Its portable half was
+split out into `digest-negative-tests.sh` on 2026-08-14 and now runs in the gate; only the five
+runner cases remain fleet-bound.
 
 **Turning the gate on found a real dependency bug.** `ansible.posix` was never installed on the
 control node at all: it happened to ship inside the Homebrew `ansible` formula, so every deploy had

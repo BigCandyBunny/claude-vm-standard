@@ -75,6 +75,7 @@ ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 13 tests; see §4
 ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixture, asserts verify catches it
 ansible/tests/shell-negative-tests.sh                  # 8 tests; the shell play + the version-pin agreement
+ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
