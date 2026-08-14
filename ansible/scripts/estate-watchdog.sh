@@ -60,6 +60,13 @@ PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-t
 # worse than one that needs an edit when the fleet changes.
 typeset -a CLAUDE_HOSTS
 CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.26 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28})
+# Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
+# level, so exhausting it stops aios and Hermes together -- GLM has been the
+# PRIMARY for both since 2026-08-14, not a fallback. $2 is roughly days of
+# warning at the current burn, which is what the Anthropic key never gave: it
+# emptied in a day, nothing announced it, and it surfaced two days later only
+# because the news digest's state file had stopped moving.
+OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -270,6 +277,45 @@ check_analytics_stats() {
 #
 # A login zsh, because ~/.local/bin reaches PATH via ~/.zprofile.
 
+# The key is read from vm-225's hermes/.env over SSH rather than the watchdog
+# holding a credential of its own: launchd hands this agent almost no
+# environment, and one more secret on disk is a worse trade than one more hop.
+#
+# SSH is an ARRAY, so tests/openrouter-credit-tests.sh substitutes a stub for it
+# and drives every branch offline. Parsing and the threshold both live in the
+# python here, so there is one parser rather than shell float arithmetic beside
+# it disagreeing.
+check_openrouter_credit() {
+  local json out
+  json=$("${SSH[@]}" "$VM225" '
+    K=$(grep -m1 "^OPENROUTER_API_KEY" "$HOME/projects/hermes/.env" 2>/dev/null | cut -d= -f2- | tr -d "\"'"'"' ")
+    [ -n "$K" ] || exit 1
+    curl -sf --max-time 15 https://openrouter.ai/api/v1/credits -H "Authorization: Bearer $K"
+  ' 2>/dev/null) || {
+    print -r -- "could not read credits (no key in vm-225 hermes/.env, or the endpoint refused it)"
+    return 1
+  }
+
+  out=$(printf '%s' "$json" | python3 -c '
+import json, sys
+floor = float(sys.argv[1])
+try:
+    d = json.load(sys.stdin)["data"]
+    total = float(d["total_credits"])
+    used = float(d["total_usage"])
+except Exception:
+    print("credits response was not the expected JSON")
+    sys.exit(1)
+left = total - used
+msg = f"${left:.2f} of ${total:.2f} left"
+if left < floor:
+    print(f"{msg} - below the ${floor:.2f} floor; aios and Hermes both run on this account")
+    sys.exit(1)
+print(msg)
+' "$OR_MIN_CREDIT") || { print -r -- "$out"; return 1; }
+  print -r -- "$out"
+}
+
 check_claude_versions() {
   local host out ver
   local -a missing unreachable
@@ -468,6 +514,7 @@ if not hits or bad:
   # rewritten on every run INCLUDING a silent one, so a stale file means the
   # script stopped executing rather than finding nothing. 66h, not 30h -- the
   # job is weekdays-only, so Monday morning is legitimately 61h after Friday.
+  check "openrouter credit headroom" check_openrouter_credit
   check "news digest state is fresh" "${SSH[@]}" "$VM225" \
     'f=$HOME/.hermes/news-digest-seen.json
      [ -s "$f" ] || { echo "no state file -- the digest has never completed a run"; exit 1; }

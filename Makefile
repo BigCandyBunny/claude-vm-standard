@@ -33,6 +33,7 @@ test:
 	python3 -m pytest ansible/tests/test_proxmox_tag.py ansible/tests/test_insights_summary.py -q
 	ansible/tests/shell-negative-tests.sh
 	ansible/tests/digest-negative-tests.sh
+	ansible/tests/openrouter-credit-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

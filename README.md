@@ -95,8 +95,8 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then `test_proxmox_tag.py`, `test_insights_summary.py`, `shell-negative-tests.sh` and
-`digest-negative-tests.sh`.
+playbook, then `test_proxmox_tag.py`, `test_insights_summary.py`, `shell-negative-tests.sh`,
+`digest-negative-tests.sh` and `openrouter-credit-tests.sh`.
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
 
