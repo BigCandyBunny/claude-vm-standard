@@ -97,6 +97,51 @@
             and not (claude_update.stdout is search('not installed'))
           failed_when: false
 
+        # Docker build cache, on the hosts that have Docker. Added 2026-08-14
+        # after the "disk under 85%" watchdog check fired on vm-428: an
+        # `aios --prod` rebuild left 10.7GB of build cache, of which 4.3GB was
+        # reclaimable and NONE was in use. Root went 87% -> 80% on that one
+        # command. Every rebuild adds roughly 3GB of images plus cache, so on a
+        # host that deploys often this is a slow leak with a loud ending.
+        #
+        # `builder prune` ONLY. Not `system prune -a`, which would delete tagged
+        # images no container currently runs -- vm-428 keeps
+        # aios-app:rollback-20260811 exactly so a bad deploy can be backed out,
+        # and a monthly job that silently removes the rollback target is worse
+        # than a full disk. Build cache is regenerated on the next build; the
+        # cost of being wrong here is one slower rebuild.
+        - name: Find Docker
+          ansible.builtin.command: command -v docker
+          register: docker_bin
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Reclaim the Docker build cache
+          ansible.builtin.command: docker builder prune -f
+          become: true
+          register: docker_prune
+          # "Total: 0B" is the steady state on a host that has not rebuilt since
+          # the last run, and reporting that as changed would make this playbook
+          # noisy forever -- the repo's idempotence claim is load-bearing.
+          changed_when:
+            - docker_prune.stdout is search('Total:')
+            - not (docker_prune.stdout is search('Total:\s*0B'))
+          when:
+            - docker_bin.rc == 0
+            - not ansible_check_mode
+
+        - name: Record what the prune reclaimed
+          ansible.builtin.set_fact:
+            docker_reclaimed: >-
+              {{ (docker_prune.stdout | default('') | regex_search('Total:\s*(\S+)', '\1') | first) | default('', true) }}
+          # `is changed`, not `is not skipped`: on a host with nothing to reclaim
+          # the command still prints "Total:\t0B", which is a non-empty string
+          # and would have listed that host under "docker cache freed" having
+          # freed nothing. changed_when already encodes the distinction; reuse it
+          # rather than restating the rule and letting the two disagree.
+          when: docker_prune is defined and docker_prune is changed
+
         - name: Check whether a reboot is required
           ansible.builtin.stat:
             path: /var/run/reboot-required
@@ -178,6 +223,16 @@
       when: hostvars[item].reboot_still_needed | default(false) | bool
       delegate_to: localhost
 
+    # Reclaimed space is reported, not just done. A cleanup nobody sees is one
+    # nobody can notice has stopped working -- and the size is the evidence that
+    # says whether the leak is getting worse.
+    - name: Collect hosts where the Docker build cache was reclaimed
+      ansible.builtin.set_fact:
+        pruned: "{{ (pruned | default([])) + [item + ' (' + (hostvars[item].docker_reclaimed | default('?')) + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: (hostvars[item].docker_reclaimed | default('')) | length > 0
+      delegate_to: localhost
+
     # Never contacted at all: no fact was set, so nothing else in this report
     # would mention the host.
     - name: Collect hosts that were never reached
@@ -202,6 +257,7 @@
           - "patched:             {{ patched | default([]) | join(', ') or 'nothing to do' }}"
           - "rebooted:            {{ rebooted | default([]) | join(', ') or 'none' }}"
           - "REBOOT STILL NEEDED: {{ pending_reboot | default([]) | join(', ') or 'none' }}"
+          - "docker cache freed:  {{ pruned | default([]) | join(', ') or 'nothing to reclaim' }}"
           - "errored:             {{ errored | default([]) | join(' | ') or 'none' }}"
           - "NEVER REACHED:       {{ never_reached | default([]) | join(', ') or 'none' }}"
           - "Hosts needing a reboot are prod-class and are never rebooted unattended - restart

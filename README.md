@@ -170,6 +170,12 @@ ansible-playbook provision-shell.yml                  # the fleet
 ansible-playbook verify.yml --tags shell              # assert it stayed converged
 ```
 
+**Monthly maintenance also reclaims the Docker build cache** on hosts that have Docker
+(`update.yml`). `builder prune` only — never `system prune -a`, which would delete tagged images no
+container currently runs, and `vm-428` keeps `aios-app:rollback-20260811` precisely so a bad deploy
+can be backed out. Added after the watchdog's "disk under 85%" check fired on `vm-428`: one
+`aios --prod` rebuild had left 10.7 GB of build cache, 4.3 GB of it reclaimable and none in use.
+
 ## Inventory — derived from Proxmox tags
 
 There is no `inventory.ini`. `ansible/inventory/proxmox_tag.py` asks Proxmox which guests carry the
