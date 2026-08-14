@@ -207,4 +207,3 @@
           - "Hosts needing a reboot are prod-class and are never rebooted unattended - restart
              them in a window. An errored or unreachable host is silently unpatched; fix its
              access rather than letting it drift."
-

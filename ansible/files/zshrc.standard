@@ -1,0 +1,54 @@
+export STARSHIP_CONFIG=~/.config/starship.toml
+export XDG_CONFIG_HOME="$HOME/.config"
+
+# Load Starship
+eval "$(starship init zsh)"
+
+# Aliases from OhMyZsh
+
+# Changing/making/removing directory
+setopt auto_cd
+setopt auto_pushd
+setopt pushd_ignore_dups
+setopt pushdminus
+
+
+alias -g ...='../..'
+alias -g ....='../../..'
+alias -g .....='../../../..'
+alias -g ......='../../../../..'
+
+alias -- -='cd -'
+alias 1='cd -1'
+alias 2='cd -2'
+alias 3='cd -3'
+alias 4='cd -4'
+alias 5='cd -5'
+alias 6='cd -6'
+alias 7='cd -7'
+alias 8='cd -8'
+alias 9='cd -9'
+
+alias md='mkdir -p'
+alias rd=rmdir
+alias l='ls -lah'
+alias s="du -hd | sort -rh" # Storage use soorted in reverse order
+
+autoload -Uz compinit && compinit
+function d () {
+ if [[ -n $1 ]]; then
+   dirs "$@"
+ else
+   dirs -v | head -n 10
+ fi
+}
+compdef _dirs d
+
+# uv's environment file and uvx completion are guarded: .26 (nfs), .29 (prod)
+# and .30 (n8n) are appliance hosts with no Python work and no uv, and ~/.local/bin/env
+# is absent on .21 as well. Unguarded, these two lines print an error on every
+# interactive shell on those hosts. PATH itself is NOT set here — ~/.zprofile owns it
+# (see deploy-claude-standard.yml), which is why the reference host's three redundant
+# PATH exports are gone.
+[ -f "$HOME/.local/bin/env" ] && . "$HOME/.local/bin/env"
+command -v uvx >/dev/null 2>&1 && eval "$(uvx --generate-shell-completion zsh)"

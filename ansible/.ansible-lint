@@ -1,0 +1,35 @@
+---
+# ansible-lint config. Part of `make check`.
+#
+# Every entry below is an exclusion BY NAME with a reason. There is no profile
+# downgrade and no `--exclude` of whole files: a gate that passes because it
+# stopped looking is worse than a red one, because it reads as evidence.
+
+# 'production' rather than 'basic': the repo already met it on the first run
+# with the exclusions below, so pinning lower would leave headroom nobody uses.
+profile: production
+
+skip_list:
+  # 15 hits, all on `delegate_to: localhost` + `run_once: true` pre-task pairs.
+  # The rule warns that run_once behaves differently under `strategy: free`.
+  # No playbook here sets a strategy, so all four run under the default `linear`,
+  # where run_once is well-defined. Adopting `strategy: free` anywhere in this
+  # repo means revisiting this line — that is the condition that makes the
+  # exclusion finite rather than permanent.
+  - run-once[task]
+
+  # 2 hits, both deliberate:
+  #   deploy-claude-standard.yml — `git` in a shell, because the task needs
+  #     rev-parse HEAD, rev-parse @{u} and a dirty-file COUNT in one round trip.
+  #     ansible.builtin.git clones and checks out; it cannot report that triple,
+  #     and this task must never mutate the golden checkout it is inspecting.
+  #   update.yml — `systemctl is-system-running` after a reboot. The systemd
+  #     module manages units; it has no equivalent for "is the whole system
+  #     degraded", which is exactly what that check asks.
+  - command-instead-of-module
+
+  # 1 hit: update.yml's post-reboot service check runs `when: ... is changed`.
+  # A handler fires at the END of the play, after every host has been processed;
+  # this must run for THIS host immediately after ITS reboot, while the play is
+  # still serial: 1. A handler would report the wrong host's state.
+  - no-handler

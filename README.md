@@ -47,11 +47,15 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
   already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
 - The `pyright-lsp@claude-plugins-official` plugin, and a PATH line in
-  `.profile`/`.zprofile`/`.zshrc`/`.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in
-  whatever shell Claude Code spawns.
+  `.profile`/`.zprofile`/`.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in
+  whatever shell Claude Code spawns. **`.zshrc` is not in that list** — `provision-shell.yml`
+  owns that file whole, and zsh reads it only when *interactive*, so `zsh -lc` (what the hooks
+  and `verify.yml` use) never sourced the line anyway.
 
 `ruff` and `pyright` are **no longer installed here** — they are prerequisites, asserted like the
-others. Proxmox template 8003 bakes them; see "Prerequisites" below.
+others. Proxmox template 8003 bakes them; see "Prerequisites" below. That rule covers the Claude
+toolchain only: the **shell** standard works the other way and installs what it needs — see
+"The shell standard" below for why the two differ.
 
 ## How `claude` is meant to run: quiet, at medium effort
 
@@ -81,9 +85,40 @@ already parses each VM's `settings.json`.
 - Machine preferences: `theme`, `tui`, notification toggles, `isolatePeerMachines`.
 - `projects/*/memory/**` from `claude-config` (path-keyed to the laptop), `githooks/`, `tests/`.
 
+## CI and the gate
+
+```bash
+make check        # THE gate — ci.yml and the pre-push hook both run this
+make check-fleet  # what CI cannot: needs the golden checkout and live SSH
+make check-all    # both; run this from the MacMini after touching verify.yml
+make deps         # ansible-galaxy collection install -r ansible/requirements.yml
+```
+
+`check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
+playbook, then `test_proxmox_tag.py`, `test_insights_summary.py` and `shell-negative-tests.sh`.
+Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
+never a profile downgrade.
+
+`check-fleet` is excluded from the gate by name, not by silence. `negative-tests.sh` builds its
+fixture out of the golden checkout (a separate private repo); `claude-version-tests.sh` ssh's to the
+VMs, asserting that an unreachable host **fails** — on a GitHub runner every host is unreachable, so
+it would go red for the one reason that proves nothing; and `insights-negative-tests.sh` is
+macOS-only, which the first CI run demonstrated rather than anyone assuming. That suite exercises
+`scripts/insights-report.sh`, which hardcodes `/Users/leifnaess/.local/bin/claude`, and the test
+itself uses BSD `sed -i ''` — GNU sed reads the expression as a filename. Its 4 digest cases *do*
+pass on Linux; splitting the portable half back into the gate is worth doing and was not part of
+adding CI.
+
+**Turning the gate on found a real dependency bug.** `ansible.posix` was never installed on the
+control node at all: it happened to ship inside the Homebrew `ansible` formula, so every deploy had
+been relying on that, and `ansible-lint` — which runs in its own environment — could not resolve
+`ansible.posix.synchronize`. It is now declared in `ansible/requirements.yml` and installed by
+`make deps`.
+
 ## Prerequisites (control node = MacMini)
-- `ansible-core` + the `ansible.posix` collection
-  (`ansible-galaxy collection install ansible.posix`).
+- `ansible-core`, `ansible-lint`, and the collections in `ansible/requirements.yml`
+  (`make deps`). Do **not** rely on the Homebrew `ansible` bundle to supply `ansible.posix` —
+  that is what hid the missing declaration until CI was added.
 - The golden checkout:
   `git clone git@github.com:BigCandyBunny/claude-config.git ~/Claude-Workspace/sources/claude-config`
 - SSH access to each VM as the user that owns `~/.claude` there.
@@ -96,6 +131,43 @@ Clone VMs from **Proxmox template 8003** (`ubuntu-24.04-golden`), which bakes al
 8003 or `uv tool install ruff pyright` by hand. The playbook used to install the toolchain itself,
 through a ladder of `uv`-else-`npm`-else-warn guards written for five VMs with five different
 substrates — that ladder is gone, because the template removed the class of problem.
+
+**What `provision-shell.yml` requires: nothing.** It installs `starship` (version-pinned) and
+`micro` itself, on every Linux VM, every run. That is a deliberate reversal of the rule above, and
+the reason is in the measurement — see the next section.
+
+## The shell standard
+
+`ansible-playbook provision-shell.yml` gives every Linux VM one identical interactive shell, so a
+Ghostty/tmux pane looks the same whichever host it is attached to. It deploys `~/.zshrc`,
+`~/.config/starship.toml` and `~/.config/micro/settings.json` from `ansible/files/`, installs
+`micro`, and pins `starship` to a single version declared once as `starship_version`.
+
+**Why this one installs when `deploy-claude-standard.yml` asserts.** The difference is ownership,
+not inconsistency. Claude Code's prerequisites have an owner — template 8003 bakes `ruff` and
+`pyright` — so a host missing them predates the template and should be rebuilt rather than patched.
+`starship` has no owner. It reached all eleven hosts through `curl | sh` at whatever moment each
+host happened to be built, and a survey on 2026-08-14 measured the result: **six** starship versions
+(1.21.1 → 1.26.0), **ten distinct `~/.zshrc` hashes across eleven hosts**, `micro` missing on three,
+and two divergent `starship.toml`. An assert can name that drift on every run, forever, and never
+end it. Where a tool has no other owner, Ansible takes ownership — which means installing and
+pinning.
+
+The source of `~/.zshrc` was `192.0.2.31` ("infer"), decommissioned in the same work; the repo now
+holds the only copy. It is that host's file minus the duplicated `starship init` and its three
+redundant PATH exports (`~/.zprofile` owns PATH), with two lines guarded: `~/.local/bin/env` and the
+`uvx` completion are absent on the appliance hosts — `.26` (NFS), `.29` (docker/cloudflared) and
+`.30` (n8n) run no Python and have no `uv` by design — and unguarded they print an error on every
+interactive shell there.
+
+`tmux` is deliberately out of scope, as is the MacMini control node: the play targets `linux_vms`.
+
+```bash
+ansible-playbook provision-shell.yml --check --diff   # dry run
+ansible-playbook provision-shell.yml --limit vm-420   # canary, then LOOK at the prompt
+ansible-playbook provision-shell.yml                  # the fleet
+ansible-playbook verify.yml --tags shell              # assert it stayed converged
+```
 
 ## Inventory — derived from Proxmox tags
 
@@ -476,5 +548,8 @@ the `case` body fails and the file is left unformatted, again silently. A missin
 a failed play, not a warning. The laptop was missing both until 2026-07-31 (`uv tool install ruff
 pyright` — it has no `npm`); the VMs now get them from Proxmox template 8003. Where the tools land is
 not uniform — `vm-225` still resolves pyright from `~/.npm-global/bin` — which is why the PATH line
-covers `.profile`, `.zprofile`, `.zshrc` and `.bashrc`: zsh is the login shell on these hosts and
-reads none of the others when non-interactive.
+covers `.profile`, `.zprofile` and `.bashrc`: zsh is the login shell on these hosts and reads none
+of the others when non-interactive. `.zshrc` was dropped from that list on 2026-08-14: zsh reads it
+only when *interactive*, so `zsh -lc` never sourced the line and it was decoration — `~/.zprofile`
+is what does the work. `provision-shell.yml` now owns `.zshrc` whole, and leaving both plays writing
+to it made each revert the other on every run.

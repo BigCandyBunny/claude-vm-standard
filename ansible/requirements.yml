@@ -1,0 +1,16 @@
+---
+# Collections this repo's playbooks require.
+#
+# Declared rather than assumed. README listed `ansible-galaxy collection install
+# ansible.posix` as a prerequisite and nothing enforced it, so a control node
+# without it failed at the first synchronize task — and ansible-lint, which runs
+# in its own environment, could not resolve the module at all.
+#
+# Install: ansible-galaxy collection install -r requirements.yml
+collections:
+  # ansible.posix.synchronize — the rsync wrapper the deploy uses for every
+  # directory mirror (deploy-claude-standard.yml). ansible.builtin has no
+  # equivalent that preserves the --checksum/times:false semantics this repo
+  # depends on.
+  - name: ansible.posix
+    version: ">=2.1.0"

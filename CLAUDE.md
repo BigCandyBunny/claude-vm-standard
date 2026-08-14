@@ -31,11 +31,15 @@ does when it half-works, and make that case fail rather than warn.
 
 ```
 ansible/deploy-claude-standard.yml   # the deploy (preflight → sync)
+ansible/provision-shell.yml          # the shell standard: starship + micro + dotfiles
 ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
 ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM
+ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
+ansible/files/starship.standard.toml # the prompt config nine of eleven hosts agreed on
+ansible/files/micro-settings.standard.json
 ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update)
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
@@ -47,16 +51,30 @@ ansible/tests/                       # test_proxmox_tag.py + the two negative-te
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
+**The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
+`guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites that
+need no fleet.
+
+`make check-fleet` is the rest — `negative-tests.sh` (needs the golden checkout),
+`claude-version-tests.sh` (ssh's to live VMs) and `insights-negative-tests.sh` (macOS-only: the
+script it tests hardcodes the control node's `claude` path, and the test uses BSD `sed -i ''`). CI structurally cannot run them: on a runner every
+host is unreachable, and that suite asserts an unreachable host *fails*. Run `make check-all` from
+the MacMini after touching `verify.yml`.
+
 Run from `ansible/`:
 
 ```bash
 ansible-inventory --graph                              # see the fleet
 ansible-playbook deploy-claude-standard.yml --check --diff
 ansible-playbook deploy-claude-standard.yml            # add --limit vm-225 for one host
+ansible-playbook provision-shell.yml                   # the shell standard; --limit vm-420 to canary
 ansible-playbook verify.yml                            # after every deploy, and weekly
+ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 13 tests; see §4
 ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixture, asserts verify catches it
+ansible/tests/shell-negative-tests.sh                  # 8 tests; the shell play + the version-pin agreement
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
@@ -85,8 +103,15 @@ mtime and rsync would otherwise report a change over nothing.
   `HERMES_HOME` writes to a store the gateway never reads — the job lists fine and never fires.
   Worse, `hermes gateway restart` rewrites the unit to the CLI's default, which orphans the real
   jobs and disables every messaging platform. Verified 2026-08-10, both directions.
-- **Prerequisites are asserted, not installed.** `ruff` and `pyright` included. A missing formatter
-  must be a failed play, not a warning.
+- **Two rules, and which applies depends on who owns the thing.** *Claude Code's prerequisites are
+  asserted, not installed* — `ruff` and `pyright` included; template 8003 bakes them, so a host
+  missing one predates the template and a missing formatter must be a failed play, not a warning.
+  *The shell standard is installed outright* — `provision-shell.yml` installs and version-pins
+  `starship` and `micro` on every Linux VM, every run. That is ownership, not inconsistency: a
+  templated prerequisite has an owner, and installing it here would paper over a host that should be
+  rebuilt. `starship` has no owner — it arrived via `curl | sh` at each host's build moment, which
+  produced **six versions across eleven hosts** and **ten distinct `~/.zshrc` hashes**, and no
+  assert can converge that. An assert can only report drift it cannot fix, forever.
 
 ## 4. Deviations from the house rules
 

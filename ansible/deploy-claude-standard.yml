@@ -54,11 +54,17 @@
 
     - name: Read the checkout's state
       ansible.builtin.shell:
+        # pipefail: without it, `git status --porcelain | wc -l` reports 0 dirty
+        # files when git itself failed, and the assert below reads that as a clean
+        # checkout. That is the same class as the 2026-08-11 bug this task's
+        # sibling was fixed for — honour git's exit status, not just its output.
         cmd: |
+          set -o pipefail
           printf '%s %s %s' \
             "$(git -C {{ golden_src }} rev-parse HEAD)" \
             "$(git -C {{ golden_src }} rev-parse @{u})" \
             "$(git -C {{ golden_src }} status --porcelain | wc -l | tr -d ' ')"
+        executable: /bin/bash
       delegate_to: localhost
       run_once: true
       register: golden_state
@@ -198,6 +204,15 @@
     # The hooks call `ruff`/`pyright` by bare name, so both tool dirs must resolve in
     # whatever shell Claude Code spawns. zsh (the login shell here) reads neither
     # ~/.profile nor ~/.zshrc when non-interactive — hence all three files.
+    #
+    # .zshrc is deliberately NOT in this loop. provision-shell.yml owns that file
+    # whole, and a lineinfile appending to a file another play delivers verbatim
+    # makes both plays report `changed` on every run, forever, and breaks the
+    # repo's idempotence claim. Nothing is lost: zsh reads ~/.zshrc only when
+    # INTERACTIVE, so `zsh -lc` — which is what the hooks and verify.yml actually
+    # use — never sourced this line. ~/.zprofile is what makes the toolchain
+    # resolve, and verify.yml's "toolchain resolves in a login zsh" assert is the
+    # proof of that.
     - name: Put the user tool dirs on the PATH for every shell flavour
       ansible.builtin.lineinfile:
         path: "{{ ansible_user_dir }}/{{ item }}"
@@ -205,7 +220,7 @@
         regexp: '^export PATH="\$HOME/\.local/bin:\$HOME/\.npm-global/bin'
         create: true
         mode: "0644"
-      loop: [.profile, .zprofile, .zshrc, .bashrc]
+      loop: [.profile, .zprofile, .bashrc]
 
     # ── The standard itself ──────────────────────────────────────────────────
     - name: Ensure the ~/.claude tree exists

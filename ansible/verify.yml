@@ -20,6 +20,10 @@
 - name: Verify the Claude Code standard on every VM
   hosts: "{{ verify_hosts | default('claude_vms') }}"
   gather_facts: true
+  # Tagged so tests/shell-negative-tests.sh can select the shell play alone. That
+  # matters: this play's toolchain probe cannot pass on the MacMini control node,
+  # so without --tags the shell play would never be reached from a fixture run.
+  tags: [claude]
 
   vars:
     claude_home: "{{ ansible_user_dir }}/.claude"  # overridable; see header
@@ -283,9 +287,14 @@
 
         - name: Fire the hook against it with a synthetic payload
           ansible.builtin.shell:
+            # pipefail so a failure on the left of the pipe cannot be masked by a
+            # zsh that exits 0 — the hook's own silence is what this check exists
+            # to catch, so the plumbing must not add more of it.
             cmd: >-
+              set -o pipefail;
               echo '{"tool_input":{"file_path":"/tmp/.verify_hook_scratch.py"}}'
               | zsh -lc {{ vm_settings.hooks.PostToolUse[0].hooks[0].command | quote }}
+            executable: /bin/bash
           register: hook_run
           changed_when: false
           check_mode: false
@@ -315,3 +324,180 @@
             path: *scratch
             state: absent
           changed_when: false
+
+# The shell standard. Separate play because it is linux_vms-scoped (the superset:
+# vm-423 carries no Proxmox tags and is deliberately outside claude_vms) while the
+# play above is claude_vms-scoped.
+#
+# Run:      cd ansible && ansible-playbook verify.yml --tags shell
+# Fixture:  tests/shell-negative-tests.sh drives this play against a temp dir via
+#           -e verify_shell_hosts=localhost -e shell_home=<fixture>
+- name: Verify the standard shell on every Linux VM
+  hosts: "{{ verify_shell_hosts | default('linux_vms') }}"
+  gather_facts: true
+  tags: [shell]
+
+  vars:
+    # Duplicated from provision-shell.yml deliberately — the repo has no group_vars
+    # and adding one for two scalars is a second new convention in one change.
+    # tests/shell-negative-tests.sh greps both files and fails if they disagree,
+    # so the duplication cannot drift silently.
+    starship_version: "1.26.0"
+    micro_version: "2.0.13"
+    starship_bin: /usr/local/bin/starship
+    shell_home: "{{ ansible_user_dir }}"  # overridable; see header
+
+  tasks:
+    # Ordered before the checksum assert on purpose. A .zshrc that initialises
+    # starship twice is ALSO byte-different, so if the checksum ran first this
+    # would be diagnosed as generic drift. "The prompt is initialised twice" is the
+    # specific defect the standard was written to remove, and it deserves its own
+    # message. (Same reasoning as the dangling-import check above the tree compare.)
+    - name: Count starship initialisations in .zshrc
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -c
+          - starship init zsh
+          - "{{ shell_home }}/.zshrc"
+      register: starship_inits
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert starship is initialised exactly once
+      ansible.builtin.assert:
+        that: (starship_inits.stdout | default('0') | int) == 1
+        fail_msg: >-
+          {{ shell_home }}/.zshrc on {{ inventory_hostname }} initialises starship
+          {{ starship_inits.stdout | default('0') }} times, not once. The reference host
+          did this and it ran the init twice on every interactive shell.
+          Re-run provision-shell.yml.
+        success_msg: "starship is initialised exactly once."
+
+    - name: Read the standard shell files on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/files/{{ item }}"
+      loop: [zshrc.standard, starship.standard.toml]
+      register: shell_golden
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+    - name: Read the delivered shell files on this host
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ shell_home }}/.zshrc"
+        - "{{ shell_home }}/.config/starship.toml"
+      register: shell_actual
+      changed_when: false
+      check_mode: false
+
+    # Both sides come from stat, so the checksum algorithm always matches.
+    - name: Assert the shell files match the standard byte for byte
+      ansible.builtin.assert:
+        that:
+          - shell_actual.results[item.0].stat.exists
+          - shell_actual.results[item.0].stat.checksum == shell_golden.results[item.0].stat.checksum
+        fail_msg: >-
+          {{ shell_actual.results[item.0].item }} on {{ inventory_hostname }} is missing or
+          differs from the standard shell file ansible/files/{{ item.1 }}.
+          Run provision-shell.yml against this host.
+        success_msg: "{{ item.1 }} matches."
+      loop: "{{ [0, 1] | zip(['zshrc.standard', 'starship.standard.toml']) | list }}"
+      loop_control:
+        label: "{{ item.1 }}"
+
+    # Parsed by python3 on the host rather than by `from_json` in Jinja: a corrupt
+    # file makes the filter raise a TEMPLATE error, which aborts the task before
+    # its own fail_msg can render — the check would fire, but say nothing useful.
+    # Exit status is the verdict, and a missing file fails it the same way.
+    - name: Validate micro's settings parse as JSON
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "import json,sys; json.load(open(sys.argv[1]))"
+          - "{{ shell_home }}/.config/micro/settings.json"
+      register: micro_json
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert micro's settings exist and parse
+      ansible.builtin.assert:
+        that: micro_json.rc == 0
+        fail_msg: >-
+          {{ shell_home }}/.config/micro/settings.json on {{ inventory_hostname }} is
+          missing or is not valid JSON. micro rewrites this file itself, so a corrupt
+          one means micro exited badly here. Deliberately not compared byte for byte:
+          micro legitimately writes its own keys.
+          python3 said: {{ micro_json.stderr | default('') | trim }}
+        success_msg: "micro settings parse."
+
+    - name: Read the login shell
+      ansible.builtin.command: getent passwd {{ ansible_user_id }}
+      register: login_shell
+      changed_when: false
+      check_mode: false
+
+    - name: Assert zsh is the login shell
+      ansible.builtin.assert:
+        that: login_shell.stdout.endswith('/zsh')
+        fail_msg: >-
+          {{ ansible_user_id }} on {{ inventory_hostname }} does not log into zsh
+          ({{ login_shell.stdout }}). The whole shell standard assumes it.
+        success_msg: "zsh is the login shell."
+
+    # The check closest to the actual goal. A .zshrc that is byte-perfect but prints
+    # `command not found: uvx` on every prompt is present and wrong, and nothing else
+    # here would see it — which is precisely what would have happened on .21, .23,
+    # .26, .29 and .30 without the guards in the standard.
+    - name: Load an interactive shell
+      ansible.builtin.command: zsh -ic 'exit 0'
+      register: interactive
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert the interactive shell loads clean
+      ansible.builtin.assert:
+        that:
+          - interactive.rc == 0
+          - (interactive.stderr | trim | length) == 0
+        fail_msg: >-
+          An interactive zsh on {{ inventory_hostname }} exited {{ interactive.rc }} and
+          wrote to stderr, so every new pane on this host shows that noise:
+          {{ interactive.stderr | default('') }}
+        success_msg: "An interactive zsh loads silently."
+
+    - name: Probe starship and micro
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - "{{ starship_bin }} --version"
+        - "zsh -lc 'micro -version'"
+      register: shell_tools
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert starship is present and pinned
+      ansible.builtin.assert:
+        that: starship_version in (shell_tools.results[0].stdout | default(''))
+        fail_msg: >-
+          starship on {{ inventory_hostname }} reports
+          "{{ shell_tools.results[0].stdout | default('nothing') }}", not
+          {{ starship_version }}. Unpinned starship is what produced six versions
+          across eleven hosts; re-run provision-shell.yml.
+        success_msg: "starship {{ starship_version }}."
+
+    - name: Assert micro is present and matches
+      ansible.builtin.assert:
+        that: micro_version in (shell_tools.results[1].stdout | default(''))
+        fail_msg: >-
+          micro on {{ inventory_hostname }} reports
+          "{{ shell_tools.results[1].stdout | default('nothing') }}", not
+          {{ micro_version }}.
+        success_msg: "micro {{ micro_version }}."

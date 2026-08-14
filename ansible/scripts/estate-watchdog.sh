@@ -30,7 +30,6 @@ set -u
 
 VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
 VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
-INFER="${WATCHDOG_INFER:-192.0.2.31}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 
 # Absolute path: launchd hands this agent PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
@@ -60,7 +59,7 @@ PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-t
 # neither of which launchd hands this agent, and a watchdog that cannot run is
 # worse than one that needs an edit when the fleet changes.
 typeset -a CLAUDE_HOSTS
-CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.26 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28 192.0.2.31})
+CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.26 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28})
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -513,18 +512,13 @@ if problems:
     print(\"; \".join(problems)); sys.exit(1)
 "'
 
-  print -r -- ""
-  print -r -- "## infer (.31) — the aios LLM dependency"
-  # Moved off the laptop on 2026-08-11. The old check pointed at .16, whose
-  # Ollama slept with the machine; every aios summarization path went with it.
-  # VM 431 is always-on, so a failure here is now a real fault rather than the
-  # laptop being shut — which is the whole point of having moved it.
-  check "ollama reachable from vm-428" "${SSH[@]}" "$VM428" \
-    'curl -sf --max-time 10 http://'"$INFER"':11434/api/tags >/dev/null'
-  # Reachability is not enough: an Ollama with no model answers /api/tags with an
-  # empty list and looks healthy while every summarization fails. Assert the model.
-  check "qwen3:8b present on infer" "${SSH[@]}" "$VM428" \
-    'curl -sf --max-time 10 http://'"$INFER"':11434/api/tags | grep -q "qwen3:8b"'
+  # The "infer (.31)" section lived here until 2026-08-14: two checks that curled
+  # Ollama on VM 431 from vm-428 and asserted qwen3:8b was loaded. 431 was
+  # decommissioned — aios now routes SUMMARIZE and CONTEXT_SCAN to OpenRouter, and
+  # there is no self-hosted inference left to watch. Left as a comment rather than
+  # deleted silently: the checks were added on 2026-08-11 for a real failure (the
+  # laptop's Ollama slept with the machine and took every summarization path with
+  # it), and if local inference ever returns, this is the check it needs.
 }
 
 # --- report ----------------------------------------------------------------

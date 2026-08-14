@@ -1,0 +1,339 @@
+---
+# The standard interactive shell for every Linux VM.
+#
+# This playbook INSTALLS, which is the opposite of what deploy-claude-standard.yml
+# does, and the difference is ownership rather than inconsistency. Claude Code's
+# prerequisites have an owner — template 8003 bakes ruff and pyright — so a host
+# missing them predates the template and should be rebuilt, not patched; asserting
+# is right there. starship has no owner. It arrived on all eleven hosts via
+# `curl | sh` at whatever moment each host happened to be built, and a survey on
+# 2026-08-14 found the result:
+#
+#   - SIX starship versions across eleven hosts (1.21.1, 1.22.1, 1.23.0, 1.24.2,
+#     1.25.1, 1.26.0), none pinned
+#   - TEN distinct ~/.zshrc hashes across eleven hosts
+#   - micro missing on .21, .23 and .24
+#   - two divergent ~/.config/starship.toml (.22, .26)
+#
+# An assert can name that drift every run, forever, and never end it. Where a tool
+# has no other owner, Ansible takes ownership — which means installing and pinning.
+#
+# The reference host was 192.0.2.31 ("infer"), decommissioned in this same work.
+# files/zshrc.standard is the only copy of its configuration; see the commit that
+# added it for the derivation.
+#
+# Run:      cd ansible && ansible-playbook provision-shell.yml
+# Dry run:  add --check --diff
+# One host: add --limit vm-420
+# Canary:   --limit vm-420 first, then open a real interactive ssh session and
+#           LOOK at the prompt, before running the fleet.
+- name: Provision the standard shell on every Linux VM
+  hosts: linux_vms
+  gather_facts: true
+  # NOT serial: 1. update.yml reboots, so it must never take the estate down at
+  # once; this play installs a binary and writes dotfiles, restarts nothing, and
+  # interrupts no service. serial: 1 would only multiply runtime — and it makes a
+  # single failed host 100% of its batch, which ends the play.
+  serial: "{{ shell_serial | default('100%') }}"
+  # An unreachable host must not stop the others; the report play names it.
+  ignore_unreachable: true
+
+  vars:
+    # The pin lives here and nowhere else. verify.yml carries a matching copy;
+    # tests/shell-negative-tests.sh fails if the two ever disagree.
+    starship_version: "1.26.0"
+    starship_bin: /usr/local/bin/starship
+    starship_installer_url: https://starship.rs/install.sh
+    # What Ubuntu 24.04 ships. Asserted rather than pinned in apt: pinning to
+    # 2.0.13-1 breaks the day the archive publishes a security rebuild, and the
+    # play would then fail estate-wide over a patch that is strictly desirable.
+    micro_version: "2.0.13"
+    # Overridable so the negative tests can point the whole play at a fixture,
+    # the way verify.yml already does with claude_home.
+    shell_home: "{{ ansible_user_dir }}"
+
+  pre_tasks:
+    # A run attempted before the .31 capture would deploy an empty ~/.zshrc to the
+    # whole fleet. Fail on the control node instead, naming the reason.
+    - name: Stat the standard shell artefacts on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/files/{{ item }}"
+      loop:
+        - zshrc.standard
+        - starship.standard.toml
+        - micro-settings.standard.json
+      register: artefacts
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+    - name: Assert the standard shell artefacts exist and are non-empty
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.size > 0
+        fail_msg: >-
+          Missing or empty ansible/files/{{ item.item }}. These artefacts were captured
+          from 192.0.2.31 before it was decommissioned and are the only copy of the
+          shell standard. Restore them from git rather than regenerating by hand.
+      loop: "{{ artefacts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      delegate_to: localhost
+      run_once: true
+
+    # A syntactically broken standard must never reach a host. This is the first of
+    # two gates; the second is `validate:` on the copy, which runs on the target.
+    - name: Assert the standard zshrc parses
+      ansible.builtin.command: "zsh -n {{ playbook_dir }}/files/zshrc.standard"
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+  tasks:
+    - name: Provision this host
+      block:
+        # With ignore_unreachable an unreachable host has its tasks IGNORED rather
+        # than failed, so it reaches the end of the block having done nothing and
+        # reports as healthy. set_fact does not catch it — it runs on the
+        # controller. ping does. (Same reasoning as update.yml.)
+        - name: Confirm the host is actually reachable
+          ansible.builtin.ping:
+          register: connectivity
+
+        - name: Mark the host as reached
+          ansible.builtin.set_fact:
+            host_reached: "{{ not (connectivity.unreachable | default(false)) }}"
+
+        # deploy-claude-standard.yml writes this line, but it only runs against
+        # claude_vms. vm-423 (.23 "fin") carries no Proxmox tags, so it has never
+        # been touched and had NO ~/.zprofile at all — which is why its uv 0.5.21
+        # at ~/.local/bin/uv was invisible to every login shell. linux_vms is the
+        # superset, so this play is where that gap closes.
+        - name: Ensure the login PATH is set for zsh
+          ansible.builtin.lineinfile:
+            path: "{{ shell_home }}/.zprofile"
+            line: 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"'
+            regexp: '^export PATH="\$HOME/\.local/bin:\$HOME/\.npm-global/bin'
+            create: true
+            mode: "0644"
+          register: zprofile_line
+
+        # validate: runs `zsh -n` on the staged temp file ON THE TARGET, and Ansible
+        # refuses to move it into place if that is non-zero. A standard that would
+        # break interactive login therefore cannot land; the old file survives and
+        # the task fails loudly. backup: true is the rollback for everything else.
+        - name: Install the standard zshrc
+          ansible.builtin.copy:
+            src: files/zshrc.standard
+            dest: "{{ shell_home }}/.zshrc"
+            mode: "0644"
+            backup: true
+            validate: /usr/bin/zsh -n %s
+          register: zshrc_copy
+
+        - name: Ensure the config directories exist
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0755"
+          loop:
+            - "{{ shell_home }}/.config"
+            - "{{ shell_home }}/.config/micro"
+
+        - name: Install the standard starship config
+          ansible.builtin.copy:
+            src: files/starship.standard.toml
+            dest: "{{ shell_home }}/.config/starship.toml"
+            mode: "0644"
+            backup: true
+          register: starship_toml_copy
+
+        - name: Install the standard micro settings
+          ansible.builtin.copy:
+            src: files/micro-settings.standard.json
+            dest: "{{ shell_home }}/.config/micro/settings.json"
+            mode: "0644"
+            backup: true
+
+        - name: Refresh the package index
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+          become: true
+          register: apt_cache
+          retries: 2
+          delay: 10
+          until: apt_cache is succeeded
+
+        - name: Install micro
+          ansible.builtin.apt:
+            name: micro
+            state: present
+          become: true
+          register: micro_install
+
+        - name: Read the installed micro version
+          ansible.builtin.command: dpkg-query -W -f='${Version}' micro
+          register: micro_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Assert micro matches the standard
+          ansible.builtin.assert:
+            that: micro_probe.stdout is search(micro_version)
+            fail_msg: >-
+              micro is {{ micro_probe.stdout | default('absent') }} here, not
+              {{ micro_version }}. The estate is uniformly Ubuntu 24.04, so a
+              divergence means this host's archive differs — investigate rather than
+              bumping micro_version to match.
+          when: not ansible_check_mode
+
+        # The release asset is arch-specific. An aarch64 host silently receiving the
+        # x86_64 binary is exactly the half-works case the house rules name.
+        - name: Assert the architecture the starship pin is built for
+          ansible.builtin.assert:
+            that: ansible_architecture == 'x86_64'
+            fail_msg: >-
+              starship is pinned to the x86_64 release asset; this host reports
+              {{ ansible_architecture }}.
+
+        - name: Probe the installed starship
+          ansible.builtin.command: "{{ starship_bin }} --version"
+          register: starship_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Record the installed starship version
+          ansible.builtin.set_fact:
+            starship_have: "{{ (starship_probe.stdout | default('')) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('absent', true) }}"
+
+        # This `when:` is what makes the play idempotent: on a converged fleet it
+        # makes ZERO network requests for starship.
+        - name: Fetch the starship installer
+          ansible.builtin.get_url:
+            url: "{{ starship_installer_url }}"
+            dest: /tmp/starship-install.sh
+            mode: "0755"
+          register: starship_dl
+          retries: 3
+          delay: 5
+          until: starship_dl is succeeded
+          when:
+            - starship_have != starship_version
+            - not ansible_check_mode
+
+        - name: Install the pinned starship
+          ansible.builtin.command: >-
+            /bin/sh /tmp/starship-install.sh --yes --force
+            --version v{{ starship_version }} --bin-dir /usr/local/bin
+          become: true
+          register: starship_install
+          changed_when: starship_install.rc == 0
+          when:
+            - starship_have != starship_version
+            - not ansible_check_mode
+
+        - name: Remove the starship installer
+          ansible.builtin.file:
+            path: /tmp/starship-install.sh
+            state: absent
+          changed_when: false
+
+        # A partial install must never report success.
+        - name: Re-probe starship
+          ansible.builtin.command: "{{ starship_bin }} --version"
+          register: starship_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert the starship pin took
+          ansible.builtin.assert:
+            that: starship_version in starship_after.stdout
+            fail_msg: >-
+              starship still reports {{ starship_after.stdout | default('nothing') }}
+              after the install; expected {{ starship_version }}.
+          when: not ansible_check_mode
+
+        - name: Record what changed on this host
+          ansible.builtin.set_fact:
+            shell_ok: true
+            zshrc_changed: "{{ zshrc_copy.changed | bool }}"
+            zprofile_created: "{{ zprofile_line.changed | bool }}"
+            starship_upgraded: "{{ (starship_have != starship_version) | bool }}"
+            starship_from: "{{ starship_have }}"
+            micro_installed: "{{ micro_install.changed | bool }}"
+
+      rescue:
+        - name: Record the failure
+          ansible.builtin.set_fact:
+            shell_ok: false
+            shell_error: "{{ ansible_failed_result.msg | default('unknown failure') }}"
+
+- name: Report
+  hosts: linux_vms
+  gather_facts: false
+  run_once: true
+
+  tasks:
+    - name: Collect hosts whose zshrc was replaced
+      ansible.builtin.set_fact:
+        zshrc_hosts: "{{ (zshrc_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].zshrc_changed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts whose starship was pinned
+      ansible.builtin.set_fact:
+        starship_hosts: "{{ (starship_hosts | default([])) + [item + ' (' + (hostvars[item].starship_from | default('?')) + ' -> ' + starship_version + ')'] }}"
+      vars:
+        starship_version: "1.26.0"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].starship_upgraded | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that got micro
+      ansible.builtin.set_fact:
+        micro_hosts: "{{ (micro_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].micro_installed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that got a new .zprofile line
+      ansible.builtin.set_fact:
+        zprofile_hosts: "{{ (zprofile_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].zprofile_created | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that errored
+      ansible.builtin.set_fact:
+        errored: "{{ (errored | default([])) + [item + ': ' + (hostvars[item].shell_error | default('?'))] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: not (hostvars[item].shell_ok | default(false) | bool)
+        and (hostvars[item].host_reached | default(false) | bool)
+      delegate_to: localhost
+
+    - name: Collect hosts that were never reached
+      ansible.builtin.set_fact:
+        unreached: "{{ (unreached | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: not (hostvars[item].host_reached | default(false) | bool)
+      delegate_to: localhost
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          zshrc replaced: {{ zshrc_hosts | default(['none']) | join(', ') }} |
+          starship pinned: {{ starship_hosts | default(['none']) | join(', ') }} |
+          micro installed: {{ micro_hosts | default(['none']) | join(', ') }} |
+          zprofile fixed: {{ zprofile_hosts | default(['none']) | join(', ') }} |
+          ERRORED: {{ errored | default(['none']) | join(' ; ') }} |
+          NEVER REACHED: {{ unreached | default(['none']) | join(', ') }} --
+          A host that errored or was never reached still has its OLD shell. The fleet
+          is not uniform until both of those read 'none'.

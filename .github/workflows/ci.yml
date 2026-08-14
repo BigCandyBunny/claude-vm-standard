@@ -1,0 +1,59 @@
+# CI — claude-vm-standard.
+#
+# The gate is `make check`, and the `guard.py ci` pre-push hook runs the same
+# command via [ci] gate in .claude/guard.toml. One list, two callers. A step
+# here that no make target reproduces has forked the gate; fix the target.
+#
+# What this job deliberately does NOT run is `make check-fleet`
+# (negative-tests.sh, claude-version-tests.sh). Those need the golden checkout
+# from a separate private repo and live SSH to the VMs. On a runner every host
+# is unreachable, and claude-version-tests.sh asserts that an unreachable host
+# FAILS — so it would go red for the one reason that proves nothing about the
+# code. Run those from the MacMini with `make check-all`.
+name: CI
+
+on:
+  # No branch filter on pull_request: four repos in this estate still default to
+  # `master`, and a `[main]` filter silently runs nothing on those. This one is
+  # `main`, but the habit is what keeps the template safe to copy.
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Pinned to the control node's interpreter (3.13), not "latest".
+          # This repo has no Dockerfile to match, so the MacMini is production.
+          python-version: "3.13"
+
+      # ansible-core rather than the full `ansible` package: the repo needs
+      # exactly one collection and declares it in ansible/requirements.yml.
+      # Installing the batteries-included distribution would have HIDDEN the bug
+      # this gate found on its first run — ansible.posix was never installed on
+      # the control node at all, it just happened to ship inside the Homebrew
+      # `ansible` formula, so nothing had ever verified the dependency existed.
+      - name: Install ansible-core and the lint
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'ansible-core==2.21.*' 'ansible-lint==26.*' pytest
+
+      - name: Install declared collections
+        run: make deps
+
+      # zsh is a genuine test dependency, not incidental: shell-negative-tests.sh
+      # drives verify.yml's shell play, and the standard it asserts against is a
+      # zsh rc file.
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
+      # The gate. One command, the same one the pre-push hook runs.
+      - name: Gate
+        run: make check

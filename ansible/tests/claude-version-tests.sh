@@ -56,7 +56,11 @@ fi
 # --- 3. divergence is REPORTED, not failed --------------------------------
 # Two hosts known to differ. If this ever fails because they have converged,
 # that is the monthly update working, not a broken test — widen the list.
-CLAUDE_HOSTS=(192.0.2.28 192.0.2.31)
+# .31 was the second host until 2026-08-14, when VM 431 was decommissioned; an
+# unreachable host FAILS by contract, so leaving it here would have broken this
+# suite rather than testing it. Replaced with .20, measured the same day:
+# .28 is 2.1.228 and .20 is 2.1.220.
+CLAUDE_HOSTS=(192.0.2.28 192.0.2.20)
 out=$(check_claude_versions 2>&1); rc=$?
 if (( rc == 0 )); then
   ok "version drift is reported without failing ($out)"

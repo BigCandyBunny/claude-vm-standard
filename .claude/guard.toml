@@ -1,0 +1,13 @@
+# Pre-push guard. See ~/.claude/house/ci.md and house/enforcement.md.
+#
+# The gate below is the SAME command .github/workflows/ci.yml runs. That is the
+# whole point: writing down the right list does not stop two lists diverging —
+# having one list does.
+[ci]
+gate = "make check"
+
+# Deliberately NOT `make check-all`. check-fleet ssh's to the VMs and needs the
+# golden checkout; a pre-push hook that depends on the estate being up would
+# block a push from a coffee shop over something unrelated to the diff. Run
+# `make check-all` from the MacMini before a release or after touching
+# verify.yml, whose fleet-facing asserts check-fleet is the only cover for.
