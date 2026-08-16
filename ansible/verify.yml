@@ -344,6 +344,9 @@
     # so the duplication cannot drift silently.
     starship_version: "1.26.0"
     micro_version: "2.0.13"
+    control_node_host: "192.0.2.15"
+    control_node_user: "leifnaess"
+    control_node_aliases: "bb,bb.jrc,bb.justresults.no"
     starship_bin: /usr/local/bin/starship
     shell_home: "{{ ansible_user_dir }}"  # overridable; see header
 
@@ -436,6 +439,48 @@
           micro legitimately writes its own keys.
           python3 said: {{ micro_json.stderr | default('') | trim }}
         success_msg: "micro settings parse."
+
+    # Checked by OUTCOME, not by grep. `ssh -G` prints the configuration ssh would
+    # actually use for a target and resolves nothing over the network, so it is the
+    # one probe that can tell "the block is in the file" apart from "the block
+    # wins" — and those differ the moment anything above it sets User first. A text
+    # match would call that host healthy.
+    #
+    # -F pins the probe to the file this play owns, which is also what lets
+    # tests/shell-negative-tests.sh drive it against a fixture.
+    - name: Ask ssh which account it would use for the control node
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          ssh -G -F {{ (shell_home ~ '/.ssh/config') | quote }} {{ item | quote }}
+          | awk '$1 == "user" { print $2 }'
+        executable: /bin/bash
+      loop: "{{ [control_node_host] + control_node_aliases.split(',') }}"
+      register: ssh_effective
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert every name for the control node resolves to its account
+      vars:
+        wrong: "{{ ssh_effective.results | rejectattr('stdout', 'equalto', control_node_user)
+                   | map(attribute='item') | list }}"
+        got: "{{ ssh_effective.results | rejectattr('stdout', 'equalto', control_node_user)
+                 | map(attribute='stdout') | map('default', '(ssh could not parse the config)', true)
+                 | list }}"
+      ansible.builtin.assert:
+        that: wrong | length == 0
+        fail_msg: >-
+          ssh on {{ inventory_hostname }} would not log in to the control node as
+          {{ control_node_user }}: {{ wrong | zip(got) | map('join', ' -> ') | join(', ') }}.
+          These VMs log in as leif and bb does not have that account, so the
+          connection fails at authentication — or, worse, succeeds as the wrong user.
+          Re-run provision-shell.yml, and if it keeps failing look for a Host block
+          in {{ shell_home }}/.ssh/config that sets User for the control node: the
+          first value ssh obtains wins, and a local one outranks the managed block.
+        success_msg: >-
+          ssh resolves {{ control_node_user }} for all
+          {{ ssh_effective.results | length }} names of the control node.
 
     - name: Read the login shell
       ansible.builtin.command: getent passwd {{ ansible_user_id }}

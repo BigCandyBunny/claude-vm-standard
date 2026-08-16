@@ -48,6 +48,14 @@
     # 2.0.13-1 breaks the day the archive publishes a security rebuild, and the
     # play would then fail estate-wide over a patch that is strictly desirable.
     micro_version: "2.0.13"
+    # The control node's address and the account it actually has. The VMs log in
+    # as `leif`; bb is macOS, where the account is `leifnaess`, so a bare
+    # `ssh 192.0.2.15` from a VM offers a user that does not exist there.
+    # Declared here and in verify.yml; tests/shell-negative-tests.sh fails if the
+    # two ever disagree, same as the version pins above.
+    control_node_host: "192.0.2.15"
+    control_node_user: "leifnaess"
+    control_node_aliases: "bb,bb.jrc,bb.justresults.no"
     # Overridable so the negative tests can point the whole play at a fixture,
     # the way verify.yml already does with claude_home.
     shell_home: "{{ ansible_user_dir }}"
@@ -157,6 +165,45 @@
             dest: "{{ shell_home }}/.config/micro/settings.json"
             mode: "0644"
             backup: true
+
+        - name: Ensure the ssh client directory exists
+          ansible.builtin.file:
+            path: "{{ shell_home }}/.ssh"
+            state: directory
+            mode: "0700"
+
+        # `Match final`, not `Host`, and at the top of the file. Both halves are
+        # load-bearing and tests/shell-negative-tests.sh pins each:
+        #
+        #   - `Host 192.0.2.15` fires only when that literal string is typed.
+        #     vm-420 already carries an alias (`macmini-tunnel`) whose HostName is
+        #     the control node, and a Host block would not cover it, nor `ssh bb`.
+        #   - `final` forces ssh's second config pass, which is the only point at
+        #     which HostName substitution has happened. That is what makes this
+        #     "whenever the target IS the control node" rather than "whenever
+        #     someone typed its address".
+        #
+        # First-obtained-value wins in ssh_config, so the block goes at BOF: below
+        # an existing `User`, it would parse fine, change nothing, and read as if
+        # it applied. An alias that sets its OWN User still outranks this — that is
+        # deliberate, a local override should win over an estate default.
+        - name: Point ssh at the control node's account, however it is addressed
+          ansible.builtin.blockinfile:
+            path: "{{ shell_home }}/.ssh/config"
+            create: true
+            mode: "0600"
+            insertbefore: BOF
+            marker: "# {mark} ANSIBLE MANAGED BLOCK: control node account"
+            block: |
+              Match final host {{ control_node_host }},{{ control_node_aliases }}
+                User {{ control_node_user }}
+            # ssh parses the whole candidate file and exits 255 on a keyword it
+            # does not know, so a config that would break every outbound ssh on
+            # this host cannot land. `Match final` needs OpenSSH >= 8.4 (the
+            # estate is 9.6): an older host fails here rather than silently
+            # ignoring a block that reads as if it worked.
+            validate: "/usr/bin/ssh -G -F %s {{ control_node_host }}"
+          register: ssh_config_block
 
         - name: Refresh the package index
           ansible.builtin.apt:
@@ -268,6 +315,7 @@
             starship_upgraded: "{{ (starship_have != starship_version) | bool }}"
             starship_from: "{{ starship_have }}"
             micro_installed: "{{ micro_install.changed | bool }}"
+            ssh_config_changed: "{{ ssh_config_block.changed | bool }}"
 
       rescue:
         - name: Record the failure
@@ -311,6 +359,13 @@
       when: hostvars[item].zprofile_created | default(false) | bool
       delegate_to: localhost
 
+    - name: Collect hosts whose ssh config gained the control-node block
+      ansible.builtin.set_fact:
+        ssh_hosts: "{{ (ssh_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].ssh_config_changed | default(false) | bool
+      delegate_to: localhost
+
     - name: Collect hosts that errored
       ansible.builtin.set_fact:
         errored: "{{ (errored | default([])) + [item + ': ' + (hostvars[item].shell_error | default('?'))] }}"
@@ -333,6 +388,7 @@
           starship pinned: {{ starship_hosts | default(['none']) | join(', ') }} |
           micro installed: {{ micro_hosts | default(['none']) | join(', ') }} |
           zprofile fixed: {{ zprofile_hosts | default(['none']) | join(', ') }} |
+          ssh control-node block written: {{ ssh_hosts | default(['none']) | join(', ') }} |
           ERRORED: {{ errored | default(['none']) | join(' ; ') }} |
           NEVER REACHED: {{ unreached | default(['none']) | join(', ') }} --
           A host that errored or was never reached still has its OLD shell. The fleet

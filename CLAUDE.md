@@ -31,7 +31,7 @@ does when it half-works, and make that case fail rather than warn.
 
 ```
 ansible/deploy-claude-standard.yml   # the deploy (preflight → sync)
-ansible/provision-shell.yml          # the shell standard: starship + micro + dotfiles
+ansible/provision-shell.yml          # the shell standard: starship + micro + dotfiles + ssh config
 ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
@@ -105,6 +105,11 @@ mtime and rsync would otherwise report a change over nothing.
   `HERMES_HOME` writes to a store the gateway never reads — the job lists fine and never fires.
   Worse, `hermes gateway restart` rewrites the unit to the CLI's default, which orphans the real
   jobs and disables every messaging platform. Verified 2026-08-10, both directions.
+- **`ssh_config` takes the FIRST value it obtains, not the last.** The control-node block
+  (`Match final host 192.0.2.15,...` → `User leifnaess`) is written at BOF for that reason; below
+  an existing `User` it parses fine, does nothing, and reads as if it applied. `Match final` rather
+  than `Host` because only the final pass sees `HostName` substitution, so aliases pointing at the
+  control node are covered. Verified by `ssh -G`, never by grepping the file.
 - **Two rules, and which applies depends on who owns the thing.** *Claude Code's prerequisites are
   asserted, not installed* — `ruff` and `pyright` included; template 8003 bakes them, so a host
   missing one predates the template and a missing formatter must be a failed play, not a warning.

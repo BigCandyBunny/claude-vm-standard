@@ -163,6 +163,39 @@ interactive shell there.
 
 `tmux` is deliberately out of scope, as is the MacMini control node: the play targets `linux_vms`.
 
+**It also owns one block of `~/.ssh/config`: the account to use for the control node.** The VMs log
+in as `leif`; `bb` is macOS, where the account is `leifnaess`. So `ssh 192.0.2.15` from a VM
+offered a user that does not exist there and failed at authentication — measured on `.28`, `.29` and
+`.20` before this landed, and `.29`/`.28` had no `~/.ssh/config` at all. The block is written at the
+top of the file, and it is a `Match final`, not a `Host`:
+
+```
+# BEGIN ANSIBLE MANAGED BLOCK: control node account
+Match final host 192.0.2.15,bb,bb.jrc,bb.justresults.no
+  User leifnaess
+# END ANSIBLE MANAGED BLOCK: control node account
+```
+
+- `Host 192.0.2.15` would fire only when that literal string is typed. `final` forces ssh's second
+  config pass, which is the only point at which `HostName` substitution has happened — so an alias
+  pointing at the control node is covered too. `vm-420` already has one (`macmini-tunnel`).
+- **First-obtained-value wins in `ssh_config`**, which is why the block goes at BOF. Below an
+  existing `User`, it would parse cleanly, change nothing, and read as if it applied. An alias that
+  sets its *own* `User` still outranks it — deliberate: a local override should beat an estate
+  default.
+- `blockinfile`'s `validate` runs `ssh -G -F %s`, so a file ssh cannot parse never lands. That also
+  makes the OpenSSH floor loud rather than silent: `Match final` needs 8.4+ (the estate is 9.6), and
+  an older host would fail the task instead of ignoring a block that reads as if it worked.
+
+`verify.yml --tags shell` checks this by **outcome**, not by grep — it runs `ssh -G` (which resolves
+config without touching the network) for all four names and asserts each comes back `leifnaess`.
+That is the only probe that tells "the block is in the file" apart from "the block wins".
+`tests/shell-negative-tests.sh` covers four ways it can be wrong, including a local `Host` block
+above the managed one and the tidy-looking `Host`-instead-of-`Match final` simplification. Those
+cases run against a **sentinel** account, not `leifnaess`: the control node runs the suite *as*
+`leifnaess`, so a fixture with no block at all would print the right answer by default and pass
+while broken. The real value is pinned by the cross-playbook agreement check instead.
+
 ```bash
 ansible-playbook provision-shell.yml --check --diff   # dry run
 ansible-playbook provision-shell.yml --limit vm-420   # canary, then LOOK at the prompt
