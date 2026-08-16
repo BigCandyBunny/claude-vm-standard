@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>no.justresults.vm-verify</string>
+
+    <!-- Run from the checkout, like no.justresults.vm-update and unlike the
+         watchdog's ~/.claude/scripts copy. Both wrappers drive ansible out of
+         this repo, so pointing launchd at the repo removes a copy step that can
+         silently go stale — the agent then runs whatever the checkout says. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/vm-verify.sh</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <!-- 05:30 Monday. Before the estate watchdog at 06:40, so the status file
+         it reads is from this morning rather than last week; after nothing in
+         particular, since this only reads the fleet. Weekday 1 = Monday.
+         launchd runs a missed occurrence at next wake, which cron does not —
+         that is the whole reason this is not a crontab line. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>1</integer>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/leifnaess/Library/Logs/claude-vm-verify.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/leifnaess/Library/Logs/claude-vm-verify.log</string>
+</dict>
+</plist>

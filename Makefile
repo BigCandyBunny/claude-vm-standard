@@ -34,6 +34,7 @@ test:
 	ansible/tests/shell-negative-tests.sh
 	ansible/tests/digest-negative-tests.sh
 	ansible/tests/openrouter-credit-tests.sh
+	ansible/tests/vm-verify-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

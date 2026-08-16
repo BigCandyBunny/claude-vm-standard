@@ -45,6 +45,7 @@ ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-in
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
+ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); 20 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
 ansible/tests/                       # test_proxmox_tag.py + the two negative-test suites
@@ -96,6 +97,11 @@ mtime and rsync would otherwise report a change over nothing.
 - **`update.yml` reports, it does not fail.** A broken host is recorded, not failed — with
   `serial: 1` a failed host is 100% of its batch and ends the play, which once left five hosts
   silently unpatched. `dvlp` reboots automatically; `prod` (2xx/3xx) is reported, never rebooted.
+- **A launchd agent's exit code cannot say "it stopped running."** `last exit code = 0` survives
+  for ever, so an agent that last fired in July reports the same thing as one that fired this
+  morning. That is why the weekly verify writes `~/.vm-verify-status` and the watchdog judges its
+  **mtime** before its contents. Any future scheduled job needs the same pair, not just an agent
+  check.
 - **Hook input is JSON on stdin.** There is no `$CLAUDE_TOOL_*` environment variable. The
   `PostToolUse` autoformat read a nonexistent env var until 2026-07-31 and was a no-op the whole
   time. Verify any new hook against a live payload rather than assuming it fired.

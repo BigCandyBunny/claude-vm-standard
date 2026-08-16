@@ -67,6 +67,15 @@ CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2
 # emptied in a day, nothing announced it, and it surfaced two days later only
 # because the news digest's state file had stopped moving.
 OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
+# Where scripts/vm-verify.sh records the weekly fleet verify, and how old that
+# record may get before its age is itself the finding. 192h = 8 days: one week
+# plus a day, so a Monday run that slid to Tuesday because the Mac was shut is
+# not an alarm, while a week genuinely skipped is. The path is declared here and
+# in vm-verify.sh; tests/vm-verify-tests.sh fails if the two ever disagree,
+# because a watchdog reading a file nobody writes reports "never run" forever
+# and a wrapper writing a file nobody reads is not wired to anything.
+VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
+VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -316,6 +325,50 @@ print(msg)
   print -r -- "$out"
 }
 
+# --- the weekly fleet verify -----------------------------------------------
+#
+# scripts/vm-verify.sh runs verify.yml every Monday under launchd and leaves one
+# line in ~/.vm-verify-status. This reads it, and the reason it reads a FILE
+# rather than the agent's exit code is the failure that check cannot see:
+# launchd keeps "last exit code = 0" forever, so an agent that stopped firing in
+# July still reports success in August. check_agent above already covers "the
+# program is gone" and "the last run exited non-zero"; only the file's mtime can
+# say "the last run was three weeks ago".
+#
+# Staleness is judged BEFORE the recorded verdict, deliberately. When both are
+# true, "this has not run in three weeks" is the actionable finding and the
+# recorded FAIL is three-week-old information — the same ordering argument as
+# the dangling-import check in verify.yml.
+check_fleet_verify() {
+  local f="${VERIFY_STATUS}"
+  local line state detail age_h age_d
+
+  [[ -s "$f" ]] || {
+    echo "no status file at $f — the weekly verify has never completed a run"
+    return 1
+  }
+  line=$(head -1 "$f")
+  state="${line%% *}"
+  detail="${line#* }"
+
+  age_h=$(( ( $(date +%s) - $(stat -f %m "$f") ) / 3600 ))
+  age_d=$(( age_h / 24 ))
+
+  if (( age_h > VERIFY_MAX_AGE_H )); then
+    echo "stale — last run was ${age_d}d ago (recorded $state), the weekly job has stopped firing"
+    return 1
+  fi
+
+  case "$state" in
+    OK)   echo "$detail (${age_h}h ago)"; return 0 ;;
+    FAIL) echo "last run FAILED — $detail (${age_h}h ago)"; return 1 ;;
+    # Anything else is a truncated or hand-edited file. It must not read as OK:
+    # an empty first word would otherwise fall through as "no news is good news",
+    # which is the shape of failure this whole watchdog exists to remove.
+    *)    echo "unreadable status file: ${line:0:80}"; return 1 ;;
+  esac
+}
+
 check_claude_versions() {
   local host out ver
   local -a missing unreachable
@@ -368,7 +421,7 @@ run_checks() {
   # estate-watchdog watches itself: its exit code now means "ran", so a non-zero
   # here is a genuine malfunction rather than a finding it reported.
   for a in claude-insights aios-briefing aios-status-endpoint vm-update \
-           aios-backup-pull estate-watchdog; do
+           aios-backup-pull estate-watchdog vm-verify; do
     check "$a" check_agent "$a"
   done
 
@@ -381,6 +434,11 @@ run_checks() {
   print -r -- ""
   print -r -- "## fleet — Claude Code"
   check "claude installed everywhere" check_claude_versions
+  # The standard itself, not merely the binary. This is the only line in the
+  # report that speaks for verify.yml's 36 assertions per host — the house
+  # imports, the byte-identical mirror against the golden checkout, the hook end
+  # to end, the shell standard, and the control-node ssh account.
+  check "weekly fleet verify" check_fleet_verify
 
   print -r -- ""
   print -r -- "## justresults.no — analytics"

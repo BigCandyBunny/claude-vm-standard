@@ -95,30 +95,33 @@ Verified: `ssh -G 192.0.2.30` resolves `user leif`, a bare `ssh 192.0.2.30` land
 — its `~/.ssh/config` has no owner, which is why the gap survived. If a second one shows up, that is
 the argument for giving it one rather than fixing it by hand again.
 
-## Keeping it converged — the weekly verify
+## Keeping it converged — the weekly verify, now scheduled
 
-The block is now one of the things `verify.yml` asserts, so the standing weekly run is what stops
-this rolling back quietly: a host rebuilt from an older template, or a hand-edited `~/.ssh/config`,
-shows up as `ssh on <host> would not log in to the control node as leifnaess` rather than as a
-connection that fails months later.
+The block is one of the things `verify.yml` asserts, so a standing weekly run is what stops it
+rolling back quietly: a host rebuilt from an older template, or a hand-edited `~/.ssh/config`, shows
+up as `ssh on <host> would not log in to the control node as leifnaess` rather than as a connection
+that fails months later.
 
-```
-0 6 * * 1  cd ~/projects/claude-vm-standard/ansible && ansible-playbook verify.yml
-```
+The `0 6 * * 1` crontab line this README and `verify.yml`'s header have always suggested was **never
+installed** — checked on bb 2026-08-16, `crontab -l` said `no crontab for leifnaess`, and every
+full-fleet verify this estate had ever had was typed by hand, this rollout's included.
 
-That line is what `README.md` and `verify.yml`'s own header have always suggested. **It is not
-installed.** Checked on bb 2026-08-16: `crontab -l` says `no crontab for leifnaess`, and the six
-loaded launchd agents are `vm-update`, `claude-insights`, `estate-watchdog`, `aios-backup-pull`,
-`aios-briefing` and `aios-status-endpoint` — none of them verify. Every full-fleet verify this
-estate has had was typed by hand, this rollout's included.
+It is now a launchd agent, `no.justresults.vm-verify`, running `scripts/vm-verify.sh` at 05:30 on
+Mondays — an hour before the estate watchdog reads what it leaves. launchd rather than cron because
+cron skips a job outright when the Mac is asleep at the scheduled minute, which for 05:30 Monday is
+most weeks; launchd runs the missed occurrence at next wake.
 
-And when it is installed it should not be cron at all. `README.md` §"Scheduling — launchd, not cron"
-is explicit about why: cron skips a job outright if the Mac is asleep at the scheduled minute,
-whereas launchd runs it on wake. A weekly job at 06:00 Monday on a machine that sleeps is exactly
-the case that argues. So the work is a `no.justresults.vm-verify` agent vendored beside the other
-plists in `ansible/scripts/`, not a crontab line — left as an open item here rather than invented,
-since a scheduled job that reports nowhere is worse than none, and where its failure should speak
-(log file, Hermes digest, the estate watchdog) is a decision this plan did not make.
+Wired to the watchdog as **two** checks, because they catch different things:
+
+- `vm-verify` — the ordinary agent check: the program exists, the last run exited 0.
+- `weekly fleet verify` — reads `~/.vm-verify-status`. This exists because no exit code can say "it
+  stopped running": launchd keeps `last exit code = 0` for ever, so an agent that last fired in July
+  reports exactly what one that fired this morning reports. Only the file's mtime separates them, so
+  a status older than 8 days fails regardless of what it says.
+
+Proved live 2026-08-16, not merely installed: `launchctl start` → the agent verified 10 hosts,
+`0 failed`, wrote `OK 2026-08-16 20:13 · 10 hosts, 0 failed`, exited 0, and the watchdog's next run
+printed `ok vm-verify` and `ok weekly fleet verify — … 10 hosts, 0 failed (0h ago)`.
 
 ## Assumptions, and how each was checked
 

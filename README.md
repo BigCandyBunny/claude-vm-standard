@@ -400,7 +400,17 @@ cp ansible/scripts/estate-watchdog.sh ~/.claude/scripts/
 ~/.claude/scripts/estate-watchdog.sh          # run it once and read the report
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
+ansible/tests/vm-verify-tests.sh              # 12 tests; the weekly verify, both halves
 ```
+
+**The weekly fleet verify** (added 2026-08-16). Two lines in the report, and they catch different
+things. `vm-verify` is the ordinary agent check — the program exists, the last run exited 0. `weekly
+fleet verify` reads `~/.vm-verify-status`, and it is there because of what an exit code cannot say:
+launchd keeps `last exit code = 0` for ever, so an agent that stopped firing in July still reports
+success in August, identical to a green run this morning. Only the file's **mtime** separates them,
+so a status older than 8 days fails the check no matter what it records. Staleness is judged before
+the recorded verdict deliberately — when a run failed *and* was three weeks ago, "this has not run
+in three weeks" is the finding and the recorded failure is three-week-old information.
 
 **CI gates** (added 2026-08-13). The latest run of every *active* workflow on each listed repo's
 default branch. aios CI was red on every run for a week and nothing surfaced it, because both jobs
@@ -540,11 +550,33 @@ cd ansible && ansible-playbook verify.yml        # whole fleet
 ansible-playbook verify.yml --limit vm-225       # one host
 ```
 `verify.yml` is **assert-only** — it installs nothing and deploys nothing, and reports `changed=0` on
-a healthy fleet. Run it after every deploy, and weekly:
+a healthy fleet. Run it after every deploy. The weekly run is scheduled:
 
 ```
-0 6 * * 1  cd ~/projects/claude-vm-standard/ansible && ansible-playbook verify.yml
+cp ansible/scripts/no.justresults.vm-verify.plist ~/Library/LaunchAgents/
+launchctl load -w ~/Library/LaunchAgents/no.justresults.vm-verify.plist
+launchctl start no.justresults.vm-verify        # run now
+tail -f ~/Library/Logs/claude-vm-verify.log
 ```
+
+`no.justresults.vm-verify` runs `scripts/vm-verify.sh` at **05:30 on Mondays**, an hour before the
+estate watchdog. Until 2026-08-16 this was a crontab line in this README that had never been
+installed — `crontab -l` on bb said `no crontab for leifnaess`, and every full-fleet verify the
+estate had ever had was typed by hand. It is launchd rather than cron for the reason given under
+[Scheduling](#scheduling--launchd-not-cron): cron skips a job outright when the Mac is asleep at the
+scheduled minute, which for 05:30 Monday is most weeks.
+
+The wrapper exists for the same three reasons `monthly-update.sh` does — launchd supplies no useful
+`PATH`, no working directory and no ssh-agent — plus a fourth that is specific to a verifier: **a
+run that reached no hosts must not report a healthy fleet.** Ansible counts "no hosts matched" as
+success, so an expired Proxmox token would otherwise produce a clean `PLAY RECAP`, exit 0, and a
+weekly all-clear about machines nothing looked at. `MIN_HOSTS=5` refuses that run and records why.
+
+Every run writes one line to `~/.vm-verify-status` — `OK 2026-08-16 05:31 · 10 hosts, 0 failed`, or
+`FAIL … verify exited 2; failed: vm-225, vm-229`, naming both the hosts that failed an assertion and
+the hosts that were never reached, because an unreachable host is *unverified*, not passing. The
+file is written on every path out of the script including the refusals: a failed run that wrote
+nothing would be indistinguishable from a job that never fired.
 
 It checks the 23 files of the standard, that every `@~/.claude/house/*` import in `CLAUDE.md`
 resolves, that the 18 **mirrored** files are byte-identical to the golden checkout, that
