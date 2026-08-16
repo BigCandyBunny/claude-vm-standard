@@ -19,6 +19,16 @@
 # this suite fail on a laptop with no tunnel, which is how a test suite gets
 # muted. Their failure paths are the same `check()` helper these cases exercise.
 #
+# The passing cases are driven against FIXTURES — a temp golden checkout with
+# its own bare origin, and a temp ~/.claude reached through PREFLIGHT_AUTHOR_HOME.
+# That is what lets this suite live in `make check` and run on a CI runner with
+# no fleet, no credentials and no ssh. Until 2026-08-16 it was wired into no
+# target at all and ran nowhere; the day it was wired in, two of its eight cases
+# were already broken — one by a rename it had never noticed, and one that
+# asserted "a healthy estate passes" against the LIVE estate, which had a real
+# finding in it at the time. A test that depends on the estate being healthy
+# goes red for reasons that are not its subject.
+#
 # Usage: ansible/tests/preflight-negative-tests.sh
 set -uo pipefail
 
@@ -86,9 +96,13 @@ run_case "current check does not pass a missing repo" \
 
 # 5 — an unreachable authoring host is a failure, never a warning. The deploy
 #     playbook may warn-and-continue; the preflight's job is to say so first.
+#     PREFLIGHT_AUTHOR_HOSTS, plural: the singular became a list on 2026-08-16
+#     and this case silently stopped testing anything — it set a variable nothing
+#     read, so the default list applied and the reachable laptop passed. Caught
+#     the moment the suite was wired into a target.
 run_case "unreachable authoring host fails" \
   "FAIL   authoring host reachable" 1 deploy \
-  -- PREFLIGHT_AUTHOR_HOST=no-such-host.invalid
+  -- PREFLIGHT_AUTHOR_HOSTS=no-such-host.invalid
 
 # 6 — the inventory floor fires on count, not on the command succeeding. This is
 #     the empty-inventory hazard: `no hosts matched` exits 0 and patches nothing.
@@ -102,11 +116,61 @@ run_case "a failure prints a fix command" \
   "Fix in your own terminal" 1 deploy \
   -- PREFLIGHT_GOLDEN_SRC=/nonexistent-preflight-fixture
 
-# 8 — and the healthy estate still passes, so the cases above are proving the
-#     checks fire, not that the script is simply broken.
+# --- fixtures for the passing cases ----------------------------------------
+#
+# A golden checkout that is present, clean and current, and an author checkout
+# to match — both real git repos with a real bare origin, because a fake origin
+# would only prove the fake. `git fetch` against a local path needs no network.
+FIXTURES=$(mktemp -d)
+trap 'rm -rf "$FIXTURES"' EXIT
+
+make_repo() {  # make_repo <name>
+  git init -q --bare "$FIXTURES/$1.git"
+  git init -q "$FIXTURES/$1"
+  git -C "$FIXTURES/$1" config user.email t@t
+  git -C "$FIXTURES/$1" config user.name t
+  printf 'the standard\n' >"$FIXTURES/$1/CLAUDE.md"
+  printf '{}\n'           >"$FIXTURES/$1/settings.json"
+  git -C "$FIXTURES/$1" add -A
+  git -C "$FIXTURES/$1" commit -qm base
+  git -C "$FIXTURES/$1" remote add origin "$FIXTURES/$1.git"
+  git -C "$FIXTURES/$1" push -q -u origin HEAD:master
+}
+make_repo golden
+make_repo author
+
+# 8 — and a healthy set of preconditions still passes, so the cases above prove
+#     the checks fire rather than that the script is simply broken.
 run_case "a healthy deploy group passes" \
   "ALL PASS" 0 deploy \
-  -- PREFLIGHT_GROUPS_UNUSED=1
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
+
+# 9 — the case that only started existing when the singleton became a list:
+#     work sitting on a machine origin has never seen. Untracked, because that is
+#     the half a commit count cannot see — and the half that was true on bb,
+#     which held 2098 lines of skills in no commit at all.
+mkdir -p "$FIXTURES/author/skills/graphify"
+printf 'a whole skill\n' >"$FIXTURES/author/skills/graphify/SKILL.md"
+run_case "untracked work on an author machine fails" \
+  "FAIL   no unpushed standard here" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
+rm -rf "$FIXTURES/author/skills"
+
+# 10 — and settings.json is exempt, on every machine. It holds per-machine
+#      choices the deploy deliberately never ships, so it is dirty forever by
+#      design, and counting it would make preflight permanently red — which is
+#      how a guard gets muted. The exemption is one path, not a mood: case 9
+#      proves real work beside it still fails.
+printf '{"effortLevel":"high"}\n' >"$FIXTURES/author/settings.json"
+run_case "a locally modified settings.json still passes" \
+  "ALL PASS" 0 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

@@ -95,10 +95,32 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then `test_proxmox_tag.py`, `test_insights_summary.py`, `shell-negative-tests.sh`,
-`digest-negative-tests.sh` and `openrouter-credit-tests.sh`.
+playbook, then the eight suites that need no fleet — 90 checks in all:
+
+| Suite | Covers |
+| --- | --- |
+| `test_proxmox_tag.py` | the dynamic inventory, stdlib-only |
+| `test_insights_summary.py` | the At-a-Glance extractor |
+| `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
+| `digest-negative-tests.sh` | the Hermes digest must never stay silent |
+| `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
+| `vm-verify-tests.sh` | the weekly verify — the wrapper and the watchdog's reader |
+| `authoring-host-tests.sh` | unpushed standard work, and the one machine list |
+| `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
+
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
+
+**`preflight-negative-tests.sh` ran nowhere at all until 2026-08-16** — no Makefile target, no
+workflow, no mention here. It had been written, it passed when anyone ran it by hand, and nothing
+ever did. Wiring it in immediately found two of its eight cases already broken: one set
+`PREFLIGHT_AUTHOR_HOST` after that option had become a list, so it configured nothing and the case
+passed against the default; the other asserted "a healthy estate passes" against the **live** estate,
+which had a real finding in it that day. Both passing cases are fixture-driven now — a temp golden
+checkout with its own bare origin, and a temp `~/.claude` via `PREFLIGHT_AUTHOR_HOME` — so the suite
+proves preflight's logic rather than the estate's mood, and runs anywhere. Two cases were added with
+that fixture: untracked work on an author machine fails, and a locally modified `settings.json`
+still passes.
 
 `check-fleet` is excluded from the gate by name, not by silence. `negative-tests.sh` builds its
 fixture out of the golden checkout (a separate private repo); `claude-version-tests.sh` ssh's to the
@@ -574,6 +596,17 @@ this play deploys the read-only checkout and never any machine's live `~/.claude
 defines the standard by construction, and being the orchestrator does not make `bb` the source of
 truth. Remote entries need a working ssh alias on the control node; `localhost` means this machine,
 asked with plain git rather than a round trip through its own sshd.
+
+The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 10
+cases driven against fixtures. `PREFLIGHT_GOLDEN_SRC`, `PREFLIGHT_AUTHOR_HOSTS`,
+`PREFLIGHT_AUTHOR_HOME` and `PREFLIGHT_MIN_HOSTS` exist for exactly that: the suite steers the real
+script rather than a copy of its logic, so the two cannot drift.
+
+```
+ansible/scripts/preflight.sh                  # all groups
+ansible/scripts/preflight.sh proxmox fleet    # just those
+ansible/tests/preflight-negative-tests.sh     # 10 cases; a preflight must be able to fail
+```
 
 ## Verifying a host
 ```

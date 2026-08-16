@@ -39,6 +39,15 @@ AUTHOR_HOSTS="${PREFLIGHT_AUTHOR_HOSTS:-bb-laptop,localhost}"
 # Per-machine and therefore permanently dirty; see the watchdog for the full
 # reasoning. Counting it would make preflight red for ever.
 AUTHOR_EXEMPT="${PREFLIGHT_AUTHOR_EXEMPT:-settings.json}"
+# A LITERAL tilde by default, expanded by whichever shell runs the probe — the
+# homes differ across this estate (/Users/leifnaess here, /home/leif on the
+# Linux hosts), and interpolating this one made the watchdog report "no checkout"
+# about a machine that has one. Overridable so tests/preflight-negative-tests.sh
+# can point it at a fixture, the same way PREFLIGHT_GOLDEN_SRC already does:
+# without that, "a healthy run passes" could only be asserted against the live
+# estate, and a test that depends on the estate being healthy is a test that
+# goes red for reasons that are not its subject.
+AUTHOR_HOME="${PREFLIGHT_AUTHOR_HOME:-~/.claude}"
 MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-5}"
 
 typeset -a SSH
@@ -161,7 +170,7 @@ if want deploy; then
   # the machine that authored it. Behind is harmless — origin already has more.
   # Untracked files count, which is the half a commit-count misses: on the day
   # this became a list, bb held 2098 lines of skills in no commit at all.
-  author_probe='cd ~/.claude && git fetch -q origin &&
+  author_probe='cd '"$AUTHOR_HOME"' && git fetch -q origin &&
     test "$(git rev-list --count @{u}..HEAD)" -eq 0 -a \
          "$(git status --porcelain -- . ":(exclude)'"$AUTHOR_EXEMPT"'" | wc -l | tr -d " ")" -eq 0'
 

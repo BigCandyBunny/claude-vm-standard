@@ -14,7 +14,8 @@ It deploys **from a read-only checkout** of `claude-config`
 (`~/Claude-Workspace/sources/claude-config`), never from any machine's live `~/.claude`:
 
 ```
-laptop ~/.claude ──push──▶ claude-config ──pull──▶ MacMini checkout ──ansible──▶ VMs
+any ~/.claude ──push──▶ claude-config (GitHub) ──pull──▶ MacMini checkout ──ansible──▶ VMs
+                             ▲ canonical
 ```
 
 **GitHub is canonical — no machine is.** That is structural, not a slogan: the deploy reads the
@@ -55,16 +56,18 @@ ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
-ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); 20 checks across 4 hosts
+ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~37 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # test_proxmox_tag.py + the two negative-test suites
+ansible/tests/                       # 8 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites that
-need no fleet.
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the eight suites
+that need no fleet — 90 checks. A suite belongs in `check` when it can build its own fixture;
+`preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
+before then it was wired into no target and ran nowhere.
 
 `make check-fleet` is the rest — `negative-tests.sh` (needs the golden checkout),
 `claude-version-tests.sh` (ssh's to live VMs) and `insights-negative-tests.sh` (macOS-only: the
@@ -82,14 +85,21 @@ ansible-playbook provision-shell.yml                   # the shell standard; --l
 ansible-playbook verify.yml                            # after every deploy, and weekly
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
-python3 -m pytest ansible/tests/test_proxmox_tag.py    # 13 tests; see §4
+python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
 ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixture, asserts verify catches it
-ansible/tests/shell-negative-tests.sh                  # 8 tests; the shell play + the version-pin agreement
+ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
+ansible/tests/vm-verify-tests.sh                       # 12 tests; the weekly verify wrapper + the watchdog's reader
+ansible/tests/authoring-host-tests.sh                  # 9 tests; unpushed standard work, and the one machine list
+ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
+
+Scheduled on bb, and each one watched by the estate watchdog rather than trusted:
+`no.justresults.vm-verify` (Mondays 05:30, `scripts/vm-verify.sh` → `~/.vm-verify-status`),
+`vm-update` (monthly), `claude-insights`, `estate-watchdog` (06:40 daily), `aios-backup-pull`.
 
 The control node is the MacMini (`bb`). A run is **idempotent** — a second one reports `changed=0`
 and means it; the syncs compare checksums with `times: false`, because `git pull` rewrites every
@@ -98,8 +108,10 @@ mtime and rsync would otherwise report a change over nothing.
 ## 3. Things that will bite you
 
 - **The deploy refuses a stale standard.** Preflight fails if the checkout is behind `origin/master`
-  or dirty, or if the authoring laptop holds unpushed work; an unreachable laptop warns and
-  continues. Override deliberately with `-e allow_stale_source=true`.
+  or dirty, or if any machine in `golden_author_hosts` holds unpushed work — a set, not one named
+  laptop, since the singleton spent weeks guarding a machine nobody was editing. An unreachable
+  *remote* machine warns and continues; the control node's own checkout failing is an error, because
+  bb cannot be asleep. Override deliberately with `-e allow_stale_source=true`.
 - **Inventory depends on the Proxmox API.** No credential (`$PROXMOX_VE_API_TOKEN` or
   `~/.config/pve-token`) means an **empty** fleet, and Ansible counts "no hosts matched" as success.
   That is why `monthly-update.sh` refuses to run below 5 hosts.
