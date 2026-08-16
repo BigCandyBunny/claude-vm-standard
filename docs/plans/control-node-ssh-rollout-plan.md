@@ -68,9 +68,32 @@ holding a `~/.ssh/config` at mode 0644, which it also took to 0600.
 - end to end, per host, through each VM's own default config rather than the playbook's: `ssh -G`
   for `192.0.2.15`, `bb`, `bb.jrc` and `bb.justresults.no` returns `leifnaess` on all 10
 
-Unrelated finding, not acted on: the control node's own `~/.ssh/config` has no entry for
-192.0.2.30, so `ssh 192.0.2.30` from bb offers `leifnaess` and is refused; `leif@192.0.2.30`
-works. Every other fleet address has a `User leif` entry.
+### The same defect in the other direction — bb → vm-230, fixed by hand
+
+Found while proving the rollout: `ssh 192.0.2.30` **from bb** was refused with
+`Permission denied (publickey,password)`, which reads as a key problem and is not one. bb's own
+`~/.ssh/config` carried a `User leif` block for all nine other fleet addresses and none for
+192.0.2.30, so ssh fell back to bb's login name — `leifnaess` — and vm-230 has no such account.
+The connection is refused before any key is considered; sharing a key with the host cannot fix it,
+and `leif@192.0.2.30` always worked.
+
+That is this same rollout's bug with the arrows reversed: the estate had two accounts and one
+config that only mentioned one of them.
+
+Fixed on bb by hand, three lines after the `.29` block, matching every entry around it:
+
+```
+Host 192.0.2.30
+  HostName 192.0.2.30
+  User leif
+```
+
+Verified: `ssh -G 192.0.2.30` resolves `user leif`, a bare `ssh 192.0.2.30` lands as
+`leif@ubuntu-2404-server`, and all ten fleet addresses now resolve `leif` from bb.
+
+**Not managed by this repo.** `provision-shell.yml` targets `linux_vms`, and bb is the control node
+— its `~/.ssh/config` has no owner, which is why the gap survived. If a second one shows up, that is
+the argument for giving it one rather than fixing it by hand again.
 
 ## Assumptions, and how each was checked
 
