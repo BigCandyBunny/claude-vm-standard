@@ -17,6 +17,15 @@ It deploys **from a read-only checkout** of `claude-config`
 laptop ~/.claude ──push──▶ claude-config ──pull──▶ MacMini checkout ──ansible──▶ VMs
 ```
 
+**GitHub is canonical — no machine is.** That is structural, not a slogan: the deploy reads the
+read-only checkout, so origin defines the standard by construction, and bb is merely where the
+orchestration runs. Being the control node does **not** make bb the source of truth, and it is a
+reason to keep it from becoming one — an edit made on the deployer would otherwise reach ten VMs
+without passing a reviewable surface. What the arrangement cannot see is the other direction: a
+machine holding work origin never got. `golden_author_hosts` is that list (a **set** of places a
+change can hide, not "the canonical machine"), checked by the deploy, by preflight, and daily by the
+estate watchdog.
+
 The three tiers it exists to protect: Tier 0 `~/.claude/CLAUDE.md`, Tier 1 `~/.claude/house/*.md`,
 Tier 2 `<repo>/CLAUDE.md`. Tier 1 is the reason the repo exists — a project `CLAUDE.md` that does
 `@~/.claude/house/python.md` imports **nothing at all** on a machine without `house/`, and says so

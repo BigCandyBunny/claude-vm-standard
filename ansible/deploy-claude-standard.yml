@@ -20,7 +20,21 @@
     npm_bin: "{{ ansible_user_dir }}/.npm-global/bin"
     # The machine where the standard is authored. Deploying while it holds
     # unpushed edits ships an older standard than the one you are looking at.
-    golden_author_host: bb-laptop
+    # The machines whose ~/.claude may hold standard work GitHub has not got.
+    # NOT "the canonical machine" — GitHub is canonical, and this play already
+    # encodes that by deploying golden_src (a read-only checkout of origin) and
+    # never a live ~/.claude. This is the list of places a change can hide on
+    # its way there. It became a list on 2026-08-16, when the singleton named
+    # bb-laptop while every edit was happening on bb: the check passed about a
+    # machine that had authored nothing in weeks. `localhost` is the control
+    # node, asked with plain git rather than ssh.
+    # Declared identically in scripts/preflight.sh and scripts/estate-watchdog.sh;
+    # tests/authoring-host-tests.sh fails if the three disagree.
+    golden_author_hosts: "bb-laptop,localhost"
+    # Per-machine and permanently dirty by design — settings.json holds
+    # permissions.defaultMode and effortLevel, which this play deliberately does
+    # not ship (verify.yml asserts permissions is null on every VM).
+    golden_author_exempt: "settings.json"
     # Escape hatch for a deliberate deploy of an older state: -e allow_stale_source=true
     allow_stale_source: false
 
@@ -100,65 +114,99 @@
     # Reporting "has work that never reached GitHub" for the behind case sent us
     # to commit and push on a laptop with nothing to commit. Count the two
     # directions separately and fail only on the one that can actually hurt.
-    - name: Ask the authoring machine whether it has unpushed work
-      ansible.builtin.command:
+    - name: Ask each machine whether it holds standard work origin has not got
+      ansible.builtin.shell:
+        # localhost is asked with plain git rather than a round trip through the
+        # control node's own sshd — which is what makes checking the machine
+        # that RUNS the deploy possible at all.
         cmd: >-
-          ssh -o BatchMode=yes -o ConnectTimeout=5 {{ golden_author_host }}
-          'cd ~/.claude && git fetch --quiet origin && printf "%s %s %s %s"
+          {{ '/bin/sh -c ' if item == 'localhost'
+             else 'ssh -o BatchMode=yes -o ConnectTimeout=5 ' ~ item ~ ' ' }}{{ author_probe | quote }}
+        executable: /bin/bash
+      vars:
+        author_probe: >-
+          cd ~/.claude && git fetch --quiet origin && printf "%s %s %s %s"
           "$(git rev-list --count @{u}..HEAD)" "$(git rev-list --count HEAD..@{u})"
-          "$(git status --porcelain | wc -l | tr -d " ")"
-          "$(git rev-parse --short HEAD)"'
+          "$(git status --porcelain -- . ":(exclude){{ golden_author_exempt }}" | wc -l | tr -d " ")"
+          "$(git rev-parse --short HEAD)"
+      loop: "{{ golden_author_hosts.split(',') }}"
       delegate_to: localhost
       run_once: true
-      register: author_state
+      register: author_states
       changed_when: false
       failed_when: false
       check_mode: false
       when: not allow_stale_source
 
-    - name: Assert the authoring machine has pushed everything
+    - name: Assert no machine holds standard work GitHub has not got
       ansible.builtin.assert:
         that:
-          - author_state.stdout.split()[0] | int == 0
-          - author_state.stdout.split()[2] | int == 0
+          - item.stdout.split()[0] | int == 0
+          - item.stdout.split()[2] | int == 0
         fail_msg: >-
-          {{ golden_author_host }} has work that never reached GitHub
-          ({{ author_state.stdout.split()[0] }} unpushed commit(s),
-          {{ author_state.stdout.split()[2] }} uncommitted file(s), at
-          {{ author_state.stdout.split()[3] }}), so the VMs would get an older
-          standard than the laptop has. Commit and push there first, then
-          `git -C {{ golden_src }} pull`.
+          {{ item.item }} has work that never reached GitHub
+          ({{ item.stdout.split()[0] }} unpushed commit(s),
+          {{ item.stdout.split()[2] }} uncommitted path(s), at
+          {{ item.stdout.split()[3] }}). GitHub is what this play deploys, so
+          that work would simply not reach the VMs — and it exists on one disk.
+          Commit and push it there first, then `git -C {{ golden_src }} pull`.
+      loop: "{{ author_states.results | default([]) | selectattr('rc', 'defined')
+                | selectattr('rc', 'eq', 0) | list }}"
+      loop_control:
+        label: "{{ item.item }}"
       run_once: true
-      when:
-        - not allow_stale_source
-        - author_state.rc == 0
+      when: not allow_stale_source
 
     # Behind is not a failure — see the direction note above. Still worth saying
-    # out loud, because a laptop drifting further behind is how someone edits the
-    # standard on top of a stale tree and creates the ahead case for real.
-    - name: Note when the authoring machine is merely behind
+    # out loud, because a machine drifting further behind is how someone edits
+    # the standard on top of a stale tree and creates the ahead case for real.
+    - name: Note the machines that are merely behind
       ansible.builtin.debug:
         msg: >-
-          {{ golden_author_host }} is {{ author_state.stdout.split()[1] }}
-          commit(s) behind origin with nothing unpushed — not a deploy hazard,
-          since {{ golden_src }} already carries everything it has. Run
-          `git -C ~/.claude pull` there to stop the two drifting apart.
+          {{ item.item }} is {{ item.stdout.split()[1] }} commit(s) behind origin
+          with nothing unpushed — not a deploy hazard, since {{ golden_src }}
+          already carries everything it has. Run `git -C ~/.claude pull` there to
+          stop the two drifting apart.
+      loop: "{{ author_states.results | default([]) | selectattr('rc', 'defined')
+                | selectattr('rc', 'eq', 0)
+                | selectattr('stdout', 'search', '^[0-9]+ [1-9]') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
       run_once: true
-      when:
-        - not allow_stale_source
-        - author_state.rc == 0
-        - author_state.stdout.split()[1] | int > 0
+      when: not allow_stale_source
 
-    - name: Warn when the authoring machine could not be reached
+    # A remote machine that is asleep can only be warned about; the deploy still
+    # ships origin, which is correct by definition. localhost is different in
+    # kind: this is the control node, it cannot be "asleep", so a failed probe
+    # means no ~/.claude checkout or a broken git here — a fact worth failing on
+    # rather than a laptop-shaped absence.
+    - name: Fail when the control node's own checkout cannot be read
+      ansible.builtin.assert:
+        that: false
+        fail_msg: >-
+          Could not read ~/.claude on the control node (rc
+          {{ item.rc | default('?') }}). That is not a sleeping-laptop case —
+          either there is no checkout here or git failed, and this machine is
+          where the deploy runs from.
+      loop: "{{ author_states.results | default([]) | rejectattr('rc', 'eq', 0)
+                | selectattr('item', 'eq', 'localhost') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      run_once: true
+      when: not allow_stale_source
+
+    - name: Warn about the machines that could not be reached
       ansible.builtin.debug:
         msg: >-
-          {{ golden_author_host }} is unreachable — deploying {{ golden_src }} at
-          {{ golden_state.stdout.split()[0][:7] }} without confirming the laptop has
+          {{ item.item }} is unreachable — deploying {{ golden_src }} at
+          {{ golden_state.stdout.split()[0][:7] }} without confirming it has
           nothing newer.
+      loop: "{{ author_states.results | default([]) | rejectattr('rc', 'eq', 0)
+                | rejectattr('item', 'eq', 'localhost') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
       run_once: true
-      when:
-        - not allow_stale_source
-        - author_state.rc | default(1) != 0
+      when: not allow_stale_source
 
   tasks:
     # ── Preflight ────────────────────────────────────────────────────────────

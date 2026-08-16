@@ -76,6 +76,19 @@ OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
 # and a wrapper writing a file nobody reads is not wired to anything.
 VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
 VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
+# Machines whose ~/.claude may hold standard work GitHub has not got. NOT "the
+# canonical machine" — GitHub is canonical, and this is the list of places a
+# change can hide before it gets there. `localhost` is bb itself, checked
+# without ssh. Declared identically in deploy-claude-standard.yml and
+# preflight.sh; tests/authoring-host-tests.sh fails if the three disagree,
+# because a guard pointed at a machine nobody edits reports green for ever.
+STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-bb-laptop,localhost}"
+# Per-machine by design and therefore permanently dirty: settings.json carries
+# permissions.defaultMode and effortLevel, which the deploy deliberately never
+# ships (verify.yml asserts permissions is null on every VM). Counting it would
+# make this check red for ever, and house/enforcement.md is explicit that a
+# guard which cries wolf gets muted.
+STANDARD_EXEMPT="${WATCHDOG_STANDARD_EXEMPT:-settings.json}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
@@ -325,6 +338,86 @@ print(msg)
   print -r -- "$out"
 }
 
+# --- unpushed standard work ------------------------------------------------
+#
+# GitHub is canonical, and structurally rather than aspirationally: the deploy
+# reads a read-only checkout of claude-config and never any machine's live
+# ~/.claude, so origin defines the standard by construction. What that
+# arrangement cannot see is the other direction -- a machine holding work origin
+# never got. This is the check for it, and it runs over a SET of machines,
+# because "the authoring machine" was a singleton that on 2026-08-16 named
+# bb-laptop while every edit was happening on bb. Preflight reported ALL PASS
+# about a machine that had authored nothing in weeks, which is green for the
+# wrong reason and worse than red.
+#
+# ahead vs behind is kept from the deploy's version, and the distinction still
+# matters: behind means origin already has everything this machine does, and
+# reporting that as "unpushed work" once sent someone to commit on a laptop with
+# nothing to commit.
+#
+# Untracked files count. They are the half no commit-counting check can see, and
+# on the day this was written bb held 2098 lines of skills in exactly that state
+# -- graphify/ and jmux-control/, on one disk, in no commit.
+check_standard_pushed() {
+  local host="$1"
+  local probe out rc ahead behind dirty exempt head
+  # A LITERAL tilde, expanded by whichever shell ends up running the probe.
+  # Interpolating $HOME here baked the control node's /Users/leifnaess into the
+  # command sent to bb-laptop, whose home is /home/leif — the check then
+  # reported "no ~/.claude checkout" about a machine that has one. Caught on the
+  # first live run, and tests/authoring-host-tests.sh now pins it.
+  local home="${STANDARD_HOME:-~/.claude}"
+  local exempt_path="${STANDARD_EXEMPT:-settings.json}"
+
+  # One probe, run locally for this machine and over ssh for the others. The
+  # local case is not an optimisation: where the control node is also a place
+  # work happens, `ssh bb` from bb is a round trip through sshd for nothing, and
+  # having a local path is what lets the machine running this watch itself.
+  probe="cd $home 2>/dev/null || exit 9
+    git fetch --quiet origin 2>/dev/null || exit 8
+    printf '%s %s %s %s %s' \
+      \"\$(git rev-list --count @{u}..HEAD)\" \
+      \"\$(git rev-list --count HEAD..@{u})\" \
+      \"\$(git status --porcelain -- . ':(exclude)$exempt_path' | wc -l | tr -d ' ')\" \
+      \"\$(git status --porcelain -- '$exempt_path' | wc -l | tr -d ' ')\" \
+      \"\$(git rev-parse --short HEAD)\""
+
+  if [[ "$host" == "localhost" ]]; then
+    out=$(/bin/sh -c "$probe" 2>/dev/null); rc=$?
+  else
+    out=$("${SSH[@]}" "$host" "$probe" 2>/dev/null); rc=$?
+  fi
+
+  # "I could not look" must never be recorded as "nothing to find". The deploy
+  # warns and continues here, which is right for a one-off run against a laptop
+  # that sleeps; as a DAILY check the same leniency would quietly stop covering
+  # the machine altogether.
+  (( rc == 0 )) || {
+    echo "$host unreachable, or it has no ~/.claude checkout (rc $rc)"
+    return 1
+  }
+
+  local -a f
+  f=(${=out})
+  (( ${#f[@]} == 5 )) || { echo "$host returned an unreadable probe: ${out:0:60}"; return 1; }
+  ahead="${f[1]}"; behind="${f[2]}"; dirty="${f[3]}"; exempt="${f[4]}"; head="${f[5]}"
+
+  if (( ahead > 0 )); then
+    echo "$host has $ahead unpushed commit(s) at $head -- work origin has never seen"
+    return 1
+  fi
+  if (( dirty > 0 )); then
+    echo "$host has $dirty uncommitted path(s) at $head -- standard work on one disk only"
+    return 1
+  fi
+
+  local note="$host $head"
+  (( behind > 0 )) && note="$note, ${behind} behind origin (harmless -- origin has more)"
+  (( exempt > 0 )) && note="$note, $exempt_path modified locally (per-machine, exempt)"
+  echo "$note"
+  return 0
+}
+
 # --- the weekly fleet verify -----------------------------------------------
 #
 # scripts/vm-verify.sh runs verify.yml every Monday under launchd and leaves one
@@ -439,6 +532,25 @@ run_checks() {
   # imports, the byte-identical mirror against the golden checkout, the hook end
   # to end, the shell standard, and the control-node ssh account.
   check "weekly fleet verify" check_fleet_verify
+
+  print -r -- ""
+  print -r -- "## the standard — is it all on GitHub?"
+  # GitHub is canonical, so the question is never "which machine is right", it
+  # is "does any machine hold something GitHub has not got". Asked daily rather
+  # than only at deploy time, because that is the rate at which it goes wrong.
+  for h in ${(s:,:)STANDARD_HOSTS}; do
+    check "no unpushed standard on $h" check_standard_pushed "$h"
+  done
+  # The tree the deploy actually reads. Preflight asserts this too, but only
+  # when someone is deploying; between deploys it can drift for weeks unseen.
+  check "golden checkout in sync" bash -c '
+    src="$HOME/Claude-Workspace/sources/claude-config"
+    cd "$src" 2>/dev/null || { echo "no checkout at $src"; exit 1; }
+    git fetch --quiet origin || { echo "cannot reach origin"; exit 1; }
+    behind=$(git rev-list --count HEAD..@{u}); dirty=$(git status --porcelain | wc -l | tr -d " ")
+    [ "$behind" -eq 0 ] || { echo "$behind commit(s) behind origin — the deploy would ship an old standard"; exit 1; }
+    [ "$dirty" -eq 0 ] || { echo "$dirty local change(s) in the read-only checkout"; exit 1; }
+    echo "$(git rev-parse --short HEAD), clean"'
 
   print -r -- ""
   print -r -- "## justresults.no — analytics"

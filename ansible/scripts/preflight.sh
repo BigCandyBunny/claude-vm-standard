@@ -24,7 +24,21 @@ set -u
 
 REPO_ROOT="${0:A:h}/.."
 GOLDEN_SRC="${PREFLIGHT_GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}"
-AUTHOR_HOST="${PREFLIGHT_AUTHOR_HOST:-bb-laptop}"
+# The machines whose ~/.claude may hold standard work GitHub has not got — NOT
+# "the canonical machine". GitHub is canonical; the deploy reads a read-only
+# checkout of claude-config and never a live ~/.claude, so origin defines the
+# standard by construction. This list is the places a change can hide before it
+# gets there, and it is a list because the singleton was wrong: on 2026-08-16 it
+# named bb-laptop while every edit was happening on bb, and preflight passed
+# about a machine that had authored nothing in weeks.
+#
+# `localhost` means this machine, checked with plain git rather than ssh.
+# Declared identically in deploy-claude-standard.yml and estate-watchdog.sh;
+# tests/authoring-host-tests.sh fails if the three disagree.
+AUTHOR_HOSTS="${PREFLIGHT_AUTHOR_HOSTS:-bb-laptop,localhost}"
+# Per-machine and therefore permanently dirty; see the watchdog for the full
+# reasoning. Counting it would make preflight red for ever.
+AUTHOR_EXEMPT="${PREFLIGHT_AUTHOR_EXEMPT:-settings.json}"
 MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-5}"
 
 typeset -a SSH
@@ -143,11 +157,24 @@ if want deploy; then
   check "golden checkout current" bash -c \
     "git -C '$GOLDEN_SRC' fetch -q origin && \
      test \"\$(git -C '$GOLDEN_SRC' rev-parse HEAD)\" = \"\$(git -C '$GOLDEN_SRC' rev-parse @{u})\""
-  check "authoring host reachable" "${SSH[@]}" "$AUTHOR_HOST" true
   # Only the AHEAD direction can hurt: the VMs would get an older standard than
-  # the machine that authors it. Behind is harmless — origin already has more.
-  check "authoring host has pushed" "${SSH[@]}" "$AUTHOR_HOST" \
-    'cd ~/.claude && git fetch -q origin && test "$(git rev-list --count @{u}..HEAD)" -eq 0 -a "$(git status --porcelain | wc -l)" -eq 0'
+  # the machine that authored it. Behind is harmless — origin already has more.
+  # Untracked files count, which is the half a commit-count misses: on the day
+  # this became a list, bb held 2098 lines of skills in no commit at all.
+  author_probe='cd ~/.claude && git fetch -q origin &&
+    test "$(git rev-list --count @{u}..HEAD)" -eq 0 -a \
+         "$(git status --porcelain -- . ":(exclude)'"$AUTHOR_EXEMPT"'" | wc -l | tr -d " ")" -eq 0'
+
+  for h in ${(s:,:)AUTHOR_HOSTS}; do
+    if [[ "$h" == "localhost" ]]; then
+      # This machine, without a round trip through its own sshd — which is what
+      # lets the control node be checked at all when work happens on it too.
+      check "no unpushed standard here (localhost)" /bin/sh -c "$author_probe"
+    else
+      check "authoring host reachable ($h)" "${SSH[@]}" "$h" true
+      check "no unpushed standard on $h" "${SSH[@]}" "$h" "$author_probe"
+    fi
+  done
 fi
 
 # --- the table ------------------------------------------------------------
@@ -169,7 +196,8 @@ if (( ${#FAILURES} )); then
       "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;
       "golden checkout clean") print -r -- "  git -C $GOLDEN_SRC status" ;;
       "golden checkout current") print -r -- "  git -C $GOLDEN_SRC pull --ff-only" ;;
-      "authoring host has pushed") print -r -- "  ssh $AUTHOR_HOST 'cd ~/.claude && git status'" ;;
+      "no unpushed standard here"*) print -r -- "  git -C ~/.claude status   # commit and push, or it exists nowhere else" ;;
+      "no unpushed standard on "*)  print -r -- "  ssh ${f##* on } 'cd ~/.claude && git status'" ;;
       ssh\ *)                print -r -- "  ssh-add ~/.ssh/id_ed25519   # then: $f" ;;
       *)                     print -r -- "  # $f" ;;
     esac

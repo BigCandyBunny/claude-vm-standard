@@ -1,0 +1,183 @@
+#!/usr/bin/env zsh
+# Tests for "does any machine hold standard work that GitHub does not have".
+#
+# The question this replaces was "is the authoring machine clean", a singleton
+# hardcoded in two files. On 2026-08-16 it was pointed at bb-laptop while every
+# edit was happening on bb, so preflight reported ALL PASS about a machine that
+# had authored nothing in weeks — green for the wrong reason, which is worse
+# than red.
+#
+# GitHub is canonical. That is not a slogan here: the deploy reads a read-only
+# checkout of claude-config and never any machine's live ~/.claude, so origin
+# defines the standard by construction. These checks exist for the one thing
+# that arrangement cannot see — work sitting on a disk that origin never got.
+# It is a SET of machines, not a name, and the set is declared in three files
+# that must agree.
+#
+# check_standard_pushed is extracted from the watchdog with sed rather than
+# copied, so the tests cannot drift from what runs — same technique as
+# openrouter-credit-tests.sh. Local checkouts are driven against real temp git
+# repos; remote ones through a stubbed SSH array. No fleet, no network.
+#
+# Run: ansible/tests/authoring-host-tests.sh
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WATCHDOG="$HERE/../scripts/estate-watchdog.sh"
+PREFLIGHT="$HERE/../scripts/preflight.sh"
+DEPLOY="$HERE/../deploy-claude-standard.yml"
+PASS=0
+FAIL=0
+
+ok()  { print -r -- "  ok    $1"; PASS=$((PASS + 1)); }
+bad() { print -r -- "  FAIL  $1 — $2"; FAIL=$((FAIL + 1)); }
+
+TMP=$(mktemp -d)
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+
+eval "$(sed -n '/^check_standard_pushed() {/,/^}/p' "$WATCHDOG")"
+typeset -f check_standard_pushed >/dev/null || {
+  print -r -- "could not extract check_standard_pushed from $WATCHDOG"; exit 1; }
+
+STANDARD_EXEMPT="${STANDARD_EXEMPT:-settings.json}"
+
+# A real git repo with an "origin" it can fetch from, because the check runs
+# `git fetch` and counts against @{u}. A fake would only test the fake.
+build_repo() {
+  rm -rf "$TMP/origin.git" "$TMP/work"
+  git init -q --bare "$TMP/origin.git"
+  git init -q "$TMP/work"
+  git -C "$TMP/work" config user.email t@t; git -C "$TMP/work" config user.name t
+  printf 'the standard\n' >"$TMP/work/CLAUDE.md"
+  printf '{}\n'           >"$TMP/work/settings.json"
+  git -C "$TMP/work" add -A
+  git -C "$TMP/work" commit -qm "base"
+  git -C "$TMP/work" remote add origin "$TMP/origin.git"
+  git -C "$TMP/work" push -q -u origin HEAD:master 2>/dev/null
+}
+
+STANDARD_HOME="$TMP/work"
+
+print -r -- "Tests for unpushed standard work"
+print -r -- ""
+
+# --- 1. clean and in sync --------------------------------------------------
+build_repo
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc == 0 )); then
+  ok "a clean checkout in sync with origin passes ($out)"
+else
+  bad "clean checkout" "rc=$rc out=$out"
+fi
+
+# --- 2. the hazard: commits origin has never seen --------------------------
+build_repo
+printf 'a local rule\n' >>"$TMP/work/CLAUDE.md"
+git -C "$TMP/work" commit -qam "local only"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *unpushed* ]]; then
+  ok "an unpushed commit fails ($out)"
+else
+  bad "ahead of origin" "rc=$rc out=$out"
+fi
+
+# --- 3. untracked work — the case that has never been checked --------------
+# graphify/ and jmux-control/ sat on bb like this: 2098 lines, on one disk, in
+# no commit, and invisible to a check that only counted commits.
+build_repo
+mkdir -p "$TMP/work/skills/graphify"
+printf 'a whole skill\n' >"$TMP/work/skills/graphify/SKILL.md"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
+  ok "untracked files fail — a commit count alone would miss them ($out)"
+else
+  bad "untracked work" "rc=$rc out=$out"
+fi
+
+# --- 4. the per-machine file is exempt -------------------------------------
+# settings.json carries permissions.defaultMode and effortLevel, which are
+# per-machine choices by the same rule that keeps `permissions` out of the
+# deploy (verify.yml asserts it is null on every VM). It is therefore dirty on
+# bb permanently and by design. Counting it would make this check red for ever,
+# and house/enforcement.md is explicit that a guard which cries wolf gets muted.
+build_repo
+printf '{"effortLevel":"high"}\n' >"$TMP/work/settings.json"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc == 0 )) && [[ "$out" == *settings.json* ]]; then
+  ok "a modified settings.json passes and is named as local ($out)"
+else
+  bad "exempt path" "rc=$rc out=$out"
+fi
+
+# --- 5. exempt does not mean blind ----------------------------------------
+# The exemption is one path, not a mood. Real work alongside it still fails.
+build_repo
+printf '{"effortLevel":"high"}\n' >"$TMP/work/settings.json"
+printf 'a local rule\n' >>"$TMP/work/CLAUDE.md"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
+  ok "the exemption does not cover a real edit beside it ($out)"
+else
+  bad "exempt plus real work" "rc=$rc out=$out"
+fi
+
+# --- 6. behind is not a failure -------------------------------------------
+# Kept from the original check, and the reasoning is unchanged: behind means
+# origin already has everything this machine does. Saying "unpushed work" there
+# sent someone to commit on a laptop with nothing to commit.
+build_repo
+git -C "$TMP/work" commit -q --allow-empty -m "upstream work"
+git -C "$TMP/work" push -q origin HEAD:master
+git -C "$TMP/work" reset -q --hard HEAD~1
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc == 0 )) && [[ "$out" == *behind* ]]; then
+  ok "behind origin passes, and says so ($out)"
+else
+  bad "behind origin" "rc=$rc out=$out"
+fi
+
+# --- 7. an unreachable machine is not a pass ------------------------------
+# The old deploy warned and continued here, which was right for a laptop that
+# sleeps. As a DAILY check it is different: "I could not look" must never be
+# recorded as "nothing to find".
+typeset -a SSH
+ssh_stub() { return 255 }
+SSH=(ssh_stub)
+out=$(check_standard_pushed some-host); rc=$?
+if (( rc != 0 )) && [[ "$out" == *unreachable* || "$out" == *could\ not* ]]; then
+  ok "an unreachable machine fails rather than passing quietly ($out)"
+else
+  bad "unreachable host" "rc=$rc out=$out"
+fi
+
+# --- 8. the probe must carry no local path --------------------------------
+# The first live run reported "bb-laptop has no ~/.claude checkout" about a
+# machine that has one: the probe interpolated the CONTROL NODE's $HOME, so
+# `cd /Users/leifnaess/.claude` was sent to a host whose home is /home/leif.
+# The homes differ across this estate (macOS vs Ubuntu), so the path has to be
+# expanded by the shell that runs it, not by the one that builds it.
+probe_src=$(sed -n '/^check_standard_pushed() {/,/^}/p' "$WATCHDOG")
+if [[ "$probe_src" == *'${STANDARD_HOME:-~/.claude}'* && "$probe_src" != *'STANDARD_HOME:-$HOME'* ]]; then
+  ok "the probe sends a literal ~/.claude, not this machine's home"
+else
+  bad "probe path" "the probe bakes in a local \$HOME — it will misreport any host whose home differs"
+fi
+
+# --- 9. one list, three files ---------------------------------------------
+# The declaration lives in the playbook, the preflight and the watchdog. Two of
+# them disagreeing is precisely the bug this suite was written after: a check
+# that guards a machine nobody edits reports green for ever.
+print -r -- ""
+dep=$(sed -n 's/^ *golden_author_hosts: *"\([^"]*\)".*/\1/p' "$DEPLOY" | head -1)
+pre=$(sed -n 's/^AUTHOR_HOSTS=.*PREFLIGHT_AUTHOR_HOSTS:-\([^}]*\)}.*/\1/p' "$PREFLIGHT" | head -1)
+wat=$(sed -n 's/^STANDARD_HOSTS=.*WATCHDOG_STANDARD_HOSTS:-\([^}]*\)}.*/\1/p' "$WATCHDOG" | head -1)
+if [[ -n "$dep" && "$dep" == "$pre" && "$pre" == "$wat" ]]; then
+  ok "playbook, preflight and watchdog agree on the machine list ($dep)"
+else
+  bad "host list agreement" "deploy=${dep:-?} preflight=${pre:-?} watchdog=${wat:-?}"
+fi
+
+print -r -- ""
+printf '%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

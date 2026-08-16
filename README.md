@@ -401,7 +401,18 @@ cp ansible/scripts/estate-watchdog.sh ~/.claude/scripts/
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 12 tests; the weekly verify, both halves
+ansible/tests/authoring-host-tests.sh         # 9 tests; unpushed standard work, and the one list
 ```
+
+**Is the standard all on GitHub?** (added 2026-08-16). Three lines: one per machine in
+`golden_author_hosts`, plus the golden checkout the deploy reads. Preflight asks the same question,
+but only when someone is deploying — between deploys a machine can sit on unpushed work for weeks,
+which is precisely what had happened when this was written. `ahead` fails; `behind` passes and says
+so, since origin already has more; untracked files count, because a commit count cannot see the
+2098 lines of skills that were sitting on `bb` in no commit at all; `settings.json` is exempt as
+per-machine. The probe sends a **literal** `~/.claude` rather than an expanded path — the first live
+run reported "no checkout" about `bb-laptop` because the control node's `/Users/leifnaess` had been
+baked into a command sent to a host whose home is `/home/leif`.
 
 **The weekly fleet verify** (added 2026-08-16). Two lines in the report, and they catch different
 things. `vm-verify` is the ordinary agent check — the program exists, the last run exited 0. `weekly
@@ -528,12 +539,28 @@ node, before any host is touched:
 | Check | On failure |
 | --- | --- |
 | Checkout behind `origin/master`, or dirty | **fails** — `git -C <checkout> pull` |
-| `bb-laptop` has unpushed commits or uncommitted files | **fails** — commit and push there, then pull |
-| `bb-laptop` unreachable | **warns**, names the commit being deployed, continues |
+| Any machine in `golden_author_hosts` has unpushed commits or uncommitted paths | **fails** — commit and push there, then pull |
+| A *remote* machine on that list is unreachable | **warns**, names the commit being deployed, continues |
+| The *control node's* own `~/.claude` cannot be read | **fails** — this machine cannot be asleep |
 
 The second check is the one no local state can answer: the checkout can match `origin` perfectly
-while the laptop holds the newer work. A sleeping laptop must not block a deploy, so that case is
-reported rather than treated as a pass.
+while some machine holds the newer work. A sleeping laptop must not block a deploy, so that case is
+reported rather than treated as a pass — but the control node is not a sleeping laptop, which is why
+it is judged differently.
+
+**It is a list, and that is the fix for a real failure.** `golden_author_host` used to be a single
+hardcoded `bb-laptop`, declared independently in the playbook and in `preflight.sh`. On 2026-08-16
+that was still true while every edit had moved to `bb`: preflight reported **ALL PASS** about a
+machine that had authored nothing in weeks, and never looked at the one being typed on — which held
+2098 lines of skills in no commit at all. Green for the wrong reason is worse than red. The list is
+now declared in three files (playbook, preflight, watchdog) and `tests/authoring-host-tests.sh`
+fails if they disagree.
+
+**`settings.json` is exempt** from the dirty count, on every machine. It carries
+`permissions.defaultMode` and `effortLevel`, which are per-machine choices by the same rule that
+keeps `permissions` out of the deploy entirely — so it is legitimately dirty forever, and counting
+it would make the check red by design. `house/enforcement.md` is explicit that a guard which cries
+wolf gets muted. The exemption is one path, not a mood: real work beside it still fails.
 
 Deliberately deploying an older or local-only state:
 
@@ -541,8 +568,12 @@ Deliberately deploying an older or local-only state:
 ansible-playbook deploy-claude-standard.yml -e allow_stale_source=true
 ```
 
-`golden_author_host` (default `bb-laptop`) names the authoring machine; it needs a working ssh alias
-on the control node.
+`golden_author_hosts` (default `bb-laptop,localhost`) lists the machines whose `~/.claude` may hold
+work `origin` has not got. It is **not** "the canonical machine" — GitHub is canonical, structurally:
+this play deploys the read-only checkout and never any machine's live `~/.claude`, so `origin`
+defines the standard by construction, and being the orchestrator does not make `bb` the source of
+truth. Remote entries need a working ssh alias on the control node; `localhost` means this machine,
+asked with plain git rather than a round trip through its own sshd.
 
 ## Verifying a host
 ```
