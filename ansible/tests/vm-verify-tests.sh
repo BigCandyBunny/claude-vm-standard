@@ -42,9 +42,19 @@ VERIFY_STATUS="$TMP/.vm-verify-status"
 VERIFY_MAX_AGE_H=192
 
 # write_status <state> <detail> [age-in-hours]
+#
+# BSD `touch -t` with a BSD-computed stamp, GNU `touch -d @epoch` otherwise. The
+# suite has to age a file, and that is the one operation macOS and Linux spell
+# incompatibly — which is exactly how this file first went red on a CI runner
+# while passing on bb.
 write_status() {
   print -r -- "$1 $2" >"$VERIFY_STATUS"
-  [[ -n "${3:-}" ]] && touch -t "$(date -v-${3}H '+%Y%m%d%H%M')" "$VERIFY_STATUS"
+  [[ -n "${3:-}" ]] || return 0
+  if date -v-1H '+%Y' >/dev/null 2>&1; then
+    touch -t "$(date -v-${3}H '+%Y%m%d%H%M')" "$VERIFY_STATUS"
+  else
+    touch -d "@$(( $(date +%s) - ${3} * 3600 ))" "$VERIFY_STATUS"
+  fi
 }
 
 print -r -- "Tests for the weekly fleet verify"

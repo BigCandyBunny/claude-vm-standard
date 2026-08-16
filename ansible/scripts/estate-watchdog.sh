@@ -444,7 +444,23 @@ check_fleet_verify() {
   state="${line%% *}"
   detail="${line#* }"
 
-  age_h=$(( ( $(date +%s) - $(stat -f %m "$f") ) / 3600 ))
+  # GNU stat then BSD stat, and the verdict is whether the OUTPUT IS A NUMBER,
+  # never the exit code. `stat -f %m FILE` on GNU does not fail cleanly: -f means
+  # --file-system there, so it treats %m as a missing file, prints an error about
+  # it, and still reports on FILE — a non-empty answer from a command that did
+  # not do what was asked, which is this repo's whole bug class. Trusting `||`
+  # here fed a filesystem description into an arithmetic expression.
+  #
+  # This script only runs on bb, so the GNU clause is dead in production. It
+  # exists so tests/vm-verify-tests.sh can extract this function and run it on a
+  # Linux CI runner; the alternative was excluding the suite from `make check`,
+  # which means it runs when somebody remembers, and this check is too new for
+  # that.
+  local mtime
+  mtime=$(stat -c %Y "$f" 2>/dev/null)
+  [[ "$mtime" == <-> ]] || mtime=$(stat -f %m "$f" 2>/dev/null)
+  [[ "$mtime" == <-> ]] || { echo "cannot read the mtime of $f"; return 1; }
+  age_h=$(( ( $(date +%s) - mtime ) / 3600 ))
   age_d=$(( age_h / 24 ))
 
   if (( age_h > VERIFY_MAX_AGE_H )); then
