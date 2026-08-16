@@ -19,11 +19,11 @@ Written 2026-08-16. Reversible: the change is one `blockinfile` block in one fil
 | vm-226 | 192.0.2.26 | prod | yes |
 | vm-229 | 192.0.2.29 | prod | yes |
 | vm-230 | 192.0.2.30 | prod | yes |
-| vm-222 | 192.0.2.22 | prod | **NO — blocked, see below** |
+| vm-222 | 192.0.2.22 | prod | yes — last, after its `known_hosts` entry was restored (see below) |
 
 The MacMini control node is out of scope: it *is* 192.0.2.15, and the play targets `linux_vms`.
 
-## Blocked: vm-222 (192.0.2.22)
+## Was blocked: vm-222 (192.0.2.22) — resolved
 
 Preflight FAIL, `Host key verification failed`. Diagnosed read-only, and it is **not** a changed
 key: `ssh-keygen -F 192.0.2.22` finds no entry in the live `~/.ssh/known_hosts` at all, while the
@@ -38,8 +38,10 @@ ssh-keygen -f ~/.ssh/known_hosts.old -F 192.0.2.22 | grep -v '^#' >> ~/.ssh/know
 ssh -o BatchMode=yes 192.0.2.22 true && echo ok
 ```
 
-Then: `cd ansible && ansible-playbook provision-shell.yml --limit vm-222 && ansible-playbook
-verify.yml --tags shell --limit vm-222`.
+Done 2026-08-16: the entry was restored from the backup, preflight went 18/18, and the host took
+the block like the rest. Kept here because the diagnosis is the reusable part — `Host key
+verification failed` reads like a changed key and was not one, and the evidence that settled it was
+comparing the presented key against the Aug-14 backup rather than trusting either.
 
 ## Phases
 
@@ -133,3 +135,55 @@ printed `ok vm-verify` and `ok weekly fleet verify — … 10 hosts, 0 failed (0
   same answer. Any host that disagrees fails phase 5 by name rather than passing quietly.
 - **The play writes `leif`'s `~/.ssh/config`, not root's.** `sudo ssh` to the control node is out of
   scope and unchanged.
+
+## Final state — 2026-08-16, everything closed
+
+The ssh account was the whole task; the rest is what proving it turned up. All of it is now either
+fixed or deliberately recorded as a decision.
+
+| | State |
+| --- | --- |
+| Control-node account | **all 10 hosts**, verified through each VM's own `ssh -G` |
+| bb → the fleet | `ssh <any fleet address>` from bb resolves `leif`; the `.30` gap is closed |
+| Weekly fleet verify | `no.justresults.vm-verify`, Mondays 05:30, proved by a real run |
+| Watchdog | **all clear, 37 checks, 0 problems** |
+| Preflight | **ALL PASS, 20/20** |
+| claude-config | bb, bb-laptop and the golden checkout all at `2fa2e2d` |
+| `make check` | 90 checks across eight suites, green on macOS and on Ubuntu |
+
+Last full run, through the production wrapper rather than the playbook directly, so the scheduled
+path itself was exercised: `rc=0`, `10 hosts, 0 failed`, `changed=0 unreachable=0` on every host,
+status file `OK 2026-08-16 21:40 · 10 hosts, 0 failed`.
+
+### What this rollout actually cost, and what it found
+
+One `blockinfile` task. Everything else on this page is a defect that was already there and that
+nothing was looking for:
+
+- **`ssh 192.0.2.15` from any VM offered a user bb does not have** — the task itself.
+- **`ssh 192.0.2.30` from bb did the same in reverse**, and read as a key problem for long enough
+  that a key was shared over it. It was a missing three-line block.
+- **The weekly verify had never been installed.** The crontab line in the README was documentation
+  of an intention; `crontab -l` on bb said `no crontab for leifnaess`.
+- **The authoring-host guard named a machine nobody had edited in weeks**, so preflight reported ALL
+  PASS while the machine being typed on held 2098 lines in no commit at all.
+- **`preflight-negative-tests.sh` ran nowhere** — no target, no workflow. Wiring it in found two of
+  its own eight cases already broken.
+- **bb-laptop was the only machine without `ci_block`**, so its `[ci]` pre-push gate had been a
+  silent no-op.
+
+Two of those were found by *running* the thing rather than reading it, and both were mine: a probe
+that baked the control node's `$HOME` into a command sent to a host with a different home, and a
+`stat -f` that does not fail cleanly on GNU — it half-succeeds, which let a filesystem description
+reach an arithmetic expression. Both are now pinned by tests.
+
+### Standing decisions, not loose ends
+
+- **GitHub is canonical; no machine is.** bb orchestrates and is therefore deliberately *not* the
+  source of truth.
+- **`settings.json` stays dirty on every machine**, by design, and is exempt everywhere.
+- **`skills/graphify/` and `skills/jmux-control/` are bb-local and unbacked** — ignored in
+  `claude-config` rather than deployed to ten hosts that have neither binary. If either ever
+  matters, it wants its own repo.
+- **The watchdog is the estate's single point of observation, and it runs on bb.** Accepted for now;
+  named here so it is a decision rather than an oversight.

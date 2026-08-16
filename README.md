@@ -407,12 +407,12 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 32 things across four
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 37 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
 backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
-disk is under 85%, and the Hermes gateway is active with the **right `HERMES_HOME`** and all its
-jobs present. It pushes the report to vm-225, where
-`hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
+disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
+present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
+not got. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
 
 Deploy it the same way as the insights report — the script is run from `~/.claude/scripts/`, not
 from this checkout:
@@ -583,6 +583,16 @@ fails if they disagree.
 keeps `permissions` out of the deploy entirely — so it is legitimately dirty forever, and counting
 it would make the check red by design. `house/enforcement.md` is explicit that a guard which cries
 wolf gets muted. The exemption is one path, not a mood: real work beside it still fails.
+
+**Anything else that is machine-local belongs in `claude-config`'s `.gitignore`, not in this
+exemption list.** That repo is an allowlist, so ignoring is its native way of saying "on this disk,
+not in the standard", and an ignored path never reaches the dirty count at all — no special case
+here, and the check keeps its ability to go red for real work. `skills/graphify/` and
+`skills/jmux-control/` went that way on 2026-08-16: 2098 lines of command reference for CLIs
+installed at `~/.local/bin` on bb alone. Committing them would have deployed a skill to ten hosts
+that would pick it up, follow it, and only then discover the binary is absent. The trade is stated
+rather than hidden — they are bb-local and unbacked, and if either ever matters it wants its own
+repo.
 
 Deliberately deploying an older or local-only state:
 
