@@ -352,11 +352,11 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 33 things across four
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 32 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
 backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
-disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
-present, and Ollama is reachable from vm-428. It pushes the report to vm-225, where
+disk is under 85%, and the Hermes gateway is active with the **right `HERMES_HOME`** and all its
+jobs present. It pushes the report to vm-225, where
 `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
 
 Deploy it the same way as the insights report — the script is run from `~/.claude/scripts/`, not
