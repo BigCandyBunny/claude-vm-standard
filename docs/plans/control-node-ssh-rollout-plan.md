@@ -55,22 +55,22 @@ verify.yml --tags shell --limit vm-222`.
 
 ## Outcome — 2026-08-16
 
-Phases 2–6 run. 9 of 10 hosts carry the block: vm-420 (canary), then vm-224, vm-225, vm-226,
-vm-229, vm-230, vm-421, vm-423, vm-428. **vm-222 is still outstanding**, for the known_hosts reason
-above; run the two commands in that section once the key is restored.
+Complete: **all 10 hosts** carry the block. vm-420 first as the canary, then the other eight, then
+vm-222 once its `known_hosts` entry was restored — preflight went 18/18 and the play found the host
+holding a `~/.ssh/config` at mode 0644, which it also took to 0600.
 
 - canary dry run wrote nothing and diffed exactly the four block lines at BOF, above vm-420's
   existing `macmini-tunnel` entry
 - fleet run: `failed=0 unreachable=0`, every host named under "ssh control-node block written"
 - `verify.yml --tags shell`: `ssh resolves leifnaess for all 4 names of the control node`,
-  `changed=0` on all 9
-- idempotence: the second fleet run reported `changed=0` on all 9
+  `changed=0 failed=0` on all 10
+- idempotence: a second fleet run reported `changed=0` throughout
 - end to end, per host, through each VM's own default config rather than the playbook's: `ssh -G`
-  for `192.0.2.15`, `bb` and `bb.justresults.no` returns `leifnaess` on all 9
+  for `192.0.2.15`, `bb`, `bb.jrc` and `bb.justresults.no` returns `leifnaess` on all 10
 
 Unrelated finding, not acted on: the control node's own `~/.ssh/config` has no entry for
-192.0.2.30, so `ssh 192.0.2.30` from bb offers `leifnaess` and is refused. Every other fleet
-address has a `User leif` entry.
+192.0.2.30, so `ssh 192.0.2.30` from bb offers `leifnaess` and is refused; `leif@192.0.2.30`
+works. Every other fleet address has a `User leif` entry.
 
 ## Assumptions, and how each was checked
 
