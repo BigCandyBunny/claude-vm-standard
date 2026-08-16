@@ -1,0 +1,65 @@
+# Rollout — the control-node ssh account (PR #12)
+
+Push `Match final host 192.0.2.15,bb,bb.jrc,bb.justresults.no → User leifnaess` into every Linux
+VM's `~/.ssh/config`, so a VM reaching bb offers the account bb actually has.
+
+Written 2026-08-16. Reversible: the change is one `blockinfile` block in one file per host, and
+`blockinfile` removes exactly what it wrote (`state: absent`).
+
+## Scope — `linux_vms`, confirmed against `ansible-inventory --graph`
+
+| Host | IP | Group | In this rollout |
+| --- | --- | --- | --- |
+| vm-420 | 192.0.2.20 | dvlp | yes — **canary** |
+| vm-421 | 192.0.2.21 | dvlp | yes |
+| vm-423 | 192.0.2.23 | dvlp | yes (no Proxmox tags, so outside `claude_vms`; reachable, checked by hand) |
+| vm-428 | 192.0.2.28 | dvlp | yes |
+| vm-224 | 192.0.2.24 | prod | yes |
+| vm-225 | 192.0.2.25 | prod | yes |
+| vm-226 | 192.0.2.26 | prod | yes |
+| vm-229 | 192.0.2.29 | prod | yes |
+| vm-230 | 192.0.2.30 | prod | yes |
+| vm-222 | 192.0.2.22 | prod | **NO — blocked, see below** |
+
+The MacMini control node is out of scope: it *is* 192.0.2.15, and the play targets `linux_vms`.
+
+## Blocked: vm-222 (192.0.2.22)
+
+Preflight FAIL, `Host key verification failed`. Diagnosed read-only, and it is **not** a changed
+key: `ssh-keygen -F 192.0.2.22` finds no entry in the live `~/.ssh/known_hosts` at all, while the
+Aug-14 backup still has one — and that backup's ed25519 key is byte-identical to what the host
+presents today (`SHA256:7KB+nEW2ZI5hlz5oiA/5zLiExCPJLmZ0z5Cs8xKS7A8`). The entry was lost when
+`known_hosts` was rewritten on 2026-08-14, nothing about the host moved.
+
+Restoring a host key is a trust decision, so it is Leif's command in Leif's terminal:
+
+```bash
+ssh-keygen -f ~/.ssh/known_hosts.old -F 192.0.2.22 | grep -v '^#' >> ~/.ssh/known_hosts
+ssh -o BatchMode=yes 192.0.2.22 true && echo ok
+```
+
+Then: `cd ansible && ansible-playbook provision-shell.yml --limit vm-222 && ansible-playbook
+verify.yml --tags shell --limit vm-222`.
+
+## Phases
+
+| # | What | Command | Verification | Rollback |
+| --- | --- | --- | --- | --- |
+| 0 | Land the change | `gh pr merge 12 --squash`, `git checkout main && git pull` | CI Gate green on #12 | `git revert` |
+| 1 | Preflight | `ansible/scripts/preflight.sh` | 17/18 PASS, the one FAIL is vm-222 above | — |
+| 2 | Canary, dry | `ansible-playbook provision-shell.yml --limit vm-420 --check --diff` | the diff shows only the ssh block | nothing written |
+| 3 | Canary, real | `ansible-playbook provision-shell.yml --limit vm-420` | `ssh vm-420 'ssh -G 192.0.2.15 \| grep ^user'` → `leifnaess` | `blockinfile state=absent`, or restore `~/.ssh/config` — untouched hosts have no file to restore |
+| 4 | Fleet | `ansible-playbook provision-shell.yml --limit '!vm-222'` | summary names every host under "ssh control-node block written" | as phase 3, per host |
+| 5 | Verify | `ansible-playbook verify.yml --tags shell --limit '!vm-222'` | `ssh resolves leifnaess for all 4 names` on every host | — |
+| 6 | Idempotence | re-run phase 4 | `changed=0` | — |
+
+## Assumptions, and how each was checked
+
+- **`Match final` parses on the fleet's OpenSSH** — checked, not assumed: run against a temp config
+  on vm-429 (OpenSSH 9.6p1), all four names plus an alias resolved `leifnaess` while 192.0.2.20
+  still resolved `leif`.
+- **No host has a `User` for the control node above where the block lands** — vm-420's
+  `macmini-tunnel` alias sets `User leifnaess` explicitly and therefore keeps winning, which is the
+  same answer. Any host that disagrees fails phase 5 by name rather than passing quietly.
+- **The play writes `leif`'s `~/.ssh/config`, not root's.** `sudo ssh` to the control node is out of
+  scope and unchanged.
