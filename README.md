@@ -4,24 +4,31 @@ Pushes the golden Claude Code baseline to every Ubuntu VM so `claude` behaves id
 
 ## Where the standard comes from
 
-The laptop (`leif@192.0.2.16`) is the canonical machine. Its `~/.claude` **is a git repo** —
-`git@github.com:BigCandyBunny/claude-config.git`, with an allowlist `.gitignore` plus a pre-commit
-hook that refuses credentials — so the golden tree is already versioned. This repo does not copy it;
-it deploys from a read-only checkout of it:
+**`claude-config` on GitHub is canonical. No machine is.** Every `~/.claude` in this estate **is**
+that git repo — `git@github.com:BigCandyBunny/claude-config.git`, with an allowlist `.gitignore`
+plus a pre-commit hook that refuses credentials — rather than a copy of it, so the golden tree is
+already versioned wherever you happen to be typing. This repo deploys from a read-only checkout of
+`origin`:
 
 ```
-laptop ~/.claude ──git push──▶ claude-config ──git pull──▶ MacMini checkout ──ansible──▶ VMs
-                                                                   │
-                                              preflight: is this actually what the laptop has?
+any ~/.claude ──git push──▶ claude-config (canonical) ──git pull──▶ MacMini checkout ──ansible──▶ VMs
+                                    ▲                                       │
+                                    └───── preflight: does any machine hold work this has not got?
 ```
 
-Nothing reads any machine's live `~/.claude` at deploy time. **Edit the standard on the laptop and
-push it**; the VMs get whatever `claude-config` says — and the preflight refuses to run when that is
-not the same thing (see below).
+Nothing reads any machine's live `~/.claude` at deploy time, which is what makes `origin` canonical
+by *construction* rather than by convention. **Edit the standard anywhere and push it**; the VMs get
+whatever `claude-config` says, and the preflight refuses to run when some machine holds work that
+never got there.
 
-It works in the other direction too: `~/.claude` **is** the repo, not a copy of one, so an edit made
-in the MacMini checkout and pushed lands on the laptop with `git -C ~/.claude pull`. The laptop is
-canonical by convention, not by mechanism.
+**Being the orchestrator does not make `bb` the source of truth** — if anything it argues the other
+way, since an edit made on the deployer would otherwise reach ten VMs without crossing a reviewable
+surface. Where work can hide on its way to `origin` is a *list* (`golden_author_hosts`, default
+`bb-laptop,localhost`), checked by the deploy, by the preflight, and daily by the estate watchdog.
+It became a list on 2026-08-16, when it had been a single hardcoded `bb-laptop` for long enough that
+the machine actually being edited was invisible: preflight reported ALL PASS about a laptop that had
+authored nothing in weeks, while `bb` held 2098 lines in no commit at all. **`.16` was canonical
+over the summer; nothing but this paragraph said so, and it stopped being true silently.**
 
 ## The three tiers
 
@@ -537,8 +544,8 @@ Class comes from the VMID range, not the description prefix, because description
 unrecognised VMID is classed `other` and therefore never auto-rebooted.
 
 ## Use
-1. On the laptop (`bb-laptop`): change `~/.claude`, **commit and push**. An edit that stays in the
-   working tree reaches no VM.
+1. Wherever you edit `~/.claude` — the laptop, `bb`, either — **commit and push**. An edit that stays
+   in a working tree reaches no VM, and preflight fails rather than deploying around it.
 2. On the MacMini: `git -C ~/Claude-Workspace/sources/claude-config pull`.
 3. From `ansible/`:
    - Dry run:  `ansible-playbook deploy-claude-standard.yml --check --diff`
