@@ -108,15 +108,26 @@ key was `-mnt-projects-trade-flow` (`.16`'s path) and `.22`'s repo is at `~/proj
 Both halves were broken: the key was wrong, **and** nothing copied `projects/` to the VMs at all.
 
 The canonical key is now `-home-leif-projects-<repo>` — the real path on `.21`, `.22`, `.24`, `.25`,
-`.30`. Two hosts cannot match it and use a symlink inside `~/.claude/projects/` instead:
+`.30`. Two hosts cannot match it and alias instead:
 
 | Host | Why it differs | Alias |
 | --- | --- | --- |
-| bb (MacMini) | macOS has no `/home` | `-Users-leifnaess-projects-trade-flow` → `-home-leif-projects-trade-flow` |
-| `.16` (bb-laptop) | `/mnt/projects` is a dedicated 554G NVMe; `~/projects` symlinks to it | `-mnt-projects-trade-flow` → `-home-leif-projects-trade-flow` — **temporary**, see below |
+| bb (MacMini) | macOS has no `/home` | `-Users-leifnaess-projects-trade-flow/memory` → `../-home-leif-projects-trade-flow/memory` |
+| `.16` (bb-laptop) | `/mnt/projects` is a dedicated 554G NVMe; `~/projects` symlinks to it | `-mnt-projects-trade-flow/memory` → `../-home-leif-projects-trade-flow/memory` — **temporary**, see below |
+
+**Symlink `memory/`, never the key directory.** The key directory is also where Claude Code writes
+session transcripts (`*.jsonl`, gitignored), and those belong to the path the host actually uses. On
+`.16` the key directory survived the rename holding 23 transcript entries, so a key-level symlink
+lands *inside* it and the real `memory/` stays empty — the same silent miss, inverted.
 
 **Do not try to make the absolute paths agree** — the disk layout and macOS both forbid it. Alias at
 the key, not at the filesystem.
+
+Verify an alias by counting through it, never by reading the link:
+
+```bash
+ls ~/.claude/projects/<host-key>/memory/*.md | wc -l    # must match the repo's count
+```
 
 `trade-flow` now lives on `.22`, which is why `-home-leif-projects-trade-flow` is the canonical key.
 `.16`'s copy is being retired once `.22` is seen collecting symbol/ticker/date from IBKR (first check
