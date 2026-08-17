@@ -59,7 +59,7 @@ PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-t
 # neither of which launchd hands this agent, and a watchdog that cannot run is
 # worse than one that needs an edit when the fleet changes.
 typeset -a CLAUDE_HOSTS
-CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.26 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28})
+CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28})
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
 # PRIMARY for both since 2026-08-14, not a fallback. $2 is roughly days of
