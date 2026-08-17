@@ -351,6 +351,23 @@
           - "--include=*.md"
           - "--exclude=*"
 
+    # Additive, never mirrored: each VM writes its own memory notes under
+    # projects/<path-key>/memory/, and `delete: true` would erase them. The key is
+    # the repo's absolute path on that host, so a note only loads where the path
+    # matches — see README § Project memory.
+    - name: Sync projects/ memory additively (leaves each VM's own notes in place)
+      ansible.posix.synchronize:
+        src: "{{ golden_src }}/projects/"
+        dest: "{{ claude_home }}/projects/"
+        recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
+        rsync_opts:
+          - "--checksum"
+          - "--include=*/"
+          - "--include=*.md"
+          - "--exclude=*"
+
     - name: Install the statusline script
       ansible.builtin.copy:
         src: "{{ golden_src }}/statusline-command.sh"

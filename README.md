@@ -50,6 +50,8 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   Project-local `<repo>/.claude/skills` is never touched.
 - `agents/` — `adversary`, `builder`, `scout`, `vue-adversary`, **additive**: each VM's own agents
   stay.
+- `projects/*/memory/*.md` — project memory notes, **additive**; see "Project memory" below for the
+  path-key rule that decides whether a note actually loads.
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
   already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
@@ -90,7 +92,42 @@ already parses each VM's `settings.json`.
 - **`permissions`** — the laptop runs `defaultMode: "auto"`; auto-approve is a per-machine security
   choice and each VM keeps its own.
 - Machine preferences: `theme`, `tui`, notification toggles, `isolatePeerMachines`.
-- `projects/*/memory/**` from `claude-config` (path-keyed to the laptop), `githooks/`, `tests/`.
+- `githooks/`, `tests/`.
+
+`projects/*/memory/**` **is** deployed as of 2026-08-17 — it used to be excluded here as
+"path-keyed to the laptop". See "Project memory" below for what changed and what it costs.
+
+## Project memory
+
+`~/.claude/projects/<path-key>/memory/*.md` is keyed by the repo's **absolute path on that host**,
+with `/` rewritten to `-`. A note only loads where the path matches, and a miss is **silent** — Claude
+Code finds an empty directory and says nothing.
+
+That cost a day on 2026-08-16/17. `.22` ran with 4 memory notes where the repo had 51, because the
+key was `-mnt-projects-trade-flow` (`.16`'s path) and `.22`'s repo is at `~/projects/trade-flow`.
+Both halves were broken: the key was wrong, **and** nothing copied `projects/` to the VMs at all.
+
+The canonical key is now `-home-leif-projects-<repo>` — the real path on `.21`, `.22`, `.24`, `.25`,
+`.30`. Two hosts cannot match it and use a symlink inside `~/.claude/projects/` instead:
+
+| Host | Why it differs | Alias |
+| --- | --- | --- |
+| bb (MacMini) | macOS has no `/home` | `-Users-leifnaess-projects-trade-flow` → `-home-leif-projects-trade-flow` |
+| `.16` (bb-laptop) | `/mnt/projects` is a dedicated 554G NVMe; `~/projects` symlinks to it | `-mnt-projects-trade-flow` → `-home-leif-projects-trade-flow` — **temporary**, see below |
+
+**Do not try to make the absolute paths agree** — the disk layout and macOS both forbid it. Alias at
+the key, not at the filesystem.
+
+`trade-flow` now lives on `.22`, which is why `-home-leif-projects-trade-flow` is the canonical key.
+`.16`'s copy is being retired once `.22` is seen collecting symbol/ticker/date from IBKR (first check
+2026-08-17 23:01); drop `.16`'s alias then and the key becomes single-host.
+
+`catalyze-ai`, `obsidian` and `agentic-guardrails` exist **only** on `.16`, where `/mnt/projects/…`
+*is* the true path, so their `-mnt-` keys are correct and must not be renamed. They ride along to
+every VM as inert directories — the cost of syncing the whole tree rather than one hardcoded key.
+
+The sync is **additive** (`delete: false`): every VM writes its own notes under the same tree, and a
+mirroring sync would erase them.
 
 ## CI and the gate
 
@@ -152,6 +189,8 @@ been relying on that, and `ansible-lint` — which runs in its own environment �
 - The golden checkout:
   `git clone git@github.com:BigCandyBunny/claude-config.git ~/Claude-Workspace/sources/claude-config`
 - SSH access to each VM as the user that owns `~/.claude` there.
+- Each VM authenticates to GitHub with its own `~/.ssh/id_ed25519`. The standard is
+  `house/git.md` § GitHub access; this repo **verifies** credentials, it never provisions them.
 
 On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`, `ruff`, `pyright`.
 The playbook asserts these and fails loudly rather than installing a standard that cannot run.
