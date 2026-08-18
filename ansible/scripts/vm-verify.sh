@@ -110,6 +110,13 @@ if [[ $rc -ne 0 || -n "$bad" ]]; then
     echo "FAILED: $detail" >>"$LOG"
     record FAIL "$detail"
     /usr/bin/osascript -e "display notification \"$detail\" with title \"Weekly fleet verify FAILED\"" 2>/dev/null
+    # Never `exit "$rc"` bare. Ansible does not always signal a bad host through
+    # its exit status, so rc can be 0 with `failed=1` sitting in the recap — and
+    # exiting 0 having just written FAIL to the status file makes the record and
+    # the exit code disagree. launchd believes the exit code, so the week would
+    # read green while the file said otherwise. Found in claude-update.sh first,
+    # 2026-08-18, which was copied from this script.
+    [[ $rc -eq 0 ]] && rc=1
     exit "$rc"
 fi
 

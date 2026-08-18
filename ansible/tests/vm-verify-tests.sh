@@ -224,6 +224,21 @@ else
   bad "red run" "rc=$rc status=$st"
 fi
 
+# --- 11b. rc=0 with a bad recap must still exit non-zero ------------------
+# Ansible does not always signal a bad host through its exit status, and the
+# wrapper used to `exit "$rc"` after writing FAIL to the status file — so the
+# record said FAIL and the exit code said success. launchd believes the exit
+# code, so the weekly verify would have looked green while recording a failure.
+# Same defect was found in claude-update.sh on 2026-08-18 and fixed there first.
+make_stubs 10 0 "$RECAP_RED"
+run_wrapper; rc=$?
+st=$(cat "$TMP/.wrapper-status" 2>/dev/null)
+if (( rc != 0 )) && [[ "$st" == FAIL* ]]; then
+  ok "a bad recap under a zero exit code still fails the run ($st)"
+else
+  bad "rc=0 with a bad recap" "rc=$rc status=$st"
+fi
+
 # --- 12. the two halves agree on the file ---------------------------------
 # The wrapper writes it and the watchdog reads it. One path, declared in two
 # scripts, is how a check quietly stops watching anything.
