@@ -113,7 +113,6 @@ The canonical key is now `-home-leif-projects-<repo>` — the real path on `.21`
 | Host | Why it differs | Alias |
 | --- | --- | --- |
 | bb (MacMini) | macOS has no `/home` | `-Users-leifnaess-projects-trade-flow/memory` → `../-home-leif-projects-trade-flow/memory` |
-| `.16` (bb-laptop) | `/mnt/projects` is a dedicated 554G NVMe; `~/projects` symlinks to it | `-mnt-projects-trade-flow/memory` → `../-home-leif-projects-trade-flow/memory` — **temporary**, see below |
 
 **Symlink `memory/`, never the key directory.** The key directory is also where Claude Code writes
 session transcripts (`*.jsonl`, gitignored), and those belong to the path the host actually uses. On
@@ -129,9 +128,12 @@ Verify an alias by counting through it, never by reading the link:
 ls ~/.claude/projects/<host-key>/memory/*.md | wc -l    # must match the repo's count
 ```
 
-`trade-flow` now lives on `.22`, which is why `-home-leif-projects-trade-flow` is the canonical key.
-`.16`'s copy is being retired once `.22` is seen collecting symbol/ticker/date from IBKR (first check
-2026-08-17 23:01); drop `.16`'s alias then and the key becomes single-host.
+`trade-flow` lives on `.22` alone, which is why `-home-leif-projects-trade-flow` is the canonical key
+and bb is the only host still needing an alias. `.16`'s copy was retired on 2026-08-18 — repo, stale
+lake, its `tradeflow-lake-refresh` timer and the `-mnt-` alias all removed — once `.22`'s 23:01 run on
+2026-08-17 was seen adding a full session: 1,215,648 min5 (+2,106) and 15,660 daily (+27) across 27
+symbols, which is exactly 78 five-minute bars x 27. `.16` keeps its 47 historical session transcripts
+under the old key; only the `memory` alias went.
 
 `catalyze-ai`, `obsidian` and `agentic-guardrails` exist **only** on `.16`, where `/mnt/projects/…`
 *is* the true path, so their `-mnt-` keys are correct and must not be renamed. They ride along to
