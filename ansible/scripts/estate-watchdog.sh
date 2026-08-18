@@ -80,6 +80,17 @@ VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
 # than only what exists. A total alone cannot distinguish a healthy estate from
 # one whose ingestion died a month ago.
 TRADEFLOW_STATE="${WATCHDOG_TRADEFLOW_STATE:-$HOME/.tradeflow-bars-state}"
+
+# How many patch releases a host may sit behind the newest one in the estate
+# before the drift becomes a FAILURE rather than a note.
+#
+# 25 is not arbitrary: Claude Code shipped 2.1.220 -> 2.1.234 in the 18 days to
+# 2026-08-18, about 0.8 releases a day, so ~25 is a month of releases -- the same
+# bound update.yml states in prose ("what is wanted is not version equality but a
+# bound on how stale any host gets, which is this: one month"). Tightening this
+# below a month requires updating more often than monthly, or it just goes red
+# in the window the monthly run was always going to close.
+CLAUDE_MAX_DRIFT="${WATCHDOG_CLAUDE_MAX_DRIFT:-25}"
 VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # Machines whose ~/.claude may hold standard work GitHub has not got. NOT "the
 # canonical machine" — GitHub is canonical, and this is the list of places a
@@ -595,14 +606,47 @@ check_claude_versions() {
     echo "unreachable: ${(j:, :)unreachable}${summary:+ (fleet: $summary)}"
     return 1
   fi
-  # One version is alignment; more is drift worth seeing, not worth alarming on.
-  # The count already rides in $summary as "2.1.231 x9", so no second lookup —
-  # the nested subscript that needed is not valid zsh under `set -u`.
+  # One version is alignment. More than one is drift, which is tolerated up to
+  # CLAUDE_MAX_DRIFT and a failure beyond it — the asymmetry the original check
+  # lacked, which let a 14-release spread sit reported-but-ignored until a human
+  # read the version strings on 2026-08-18.
   if (( ${#parts[@]} == 1 )); then
     echo "aligned: $summary"
-  else
-    echo "drift: $summary"
+    return 0
   fi
+
+  local -a sorted
+  sorted=(${(k)seen})
+  local newest oldest
+  newest=$(print -l -- $sorted | sort -V | tail -1)
+  oldest=$(print -l -- $sorted | sort -V | head -1)
+
+  local nmaj nmin npat omaj omin opat
+  IFS=. read -r nmaj nmin npat <<< "$newest"
+  IFS=. read -r omaj omin opat <<< "$oldest"
+
+  # A version that does not parse must never read as current. `claude --version`
+  # returning a banner, an error, or an empty string would otherwise sort as
+  # "oldest" and be silently compared as if it were a number.
+  if [[ "$nmaj$nmin$npat$omaj$omin$opat" != <-> ]]; then
+    echo "unparseable version in the fleet: $summary"
+    return 1
+  fi
+
+  # Patch numbers reset on a minor bump, so 2.2.1 is not "233 behind" 2.1.234.
+  # Comparing across minors would read a NEWER host as catastrophically stale.
+  if [[ "$nmaj.$nmin" != "$omaj.$omin" ]]; then
+    echo "drift beyond the bound: $summary — $oldest is a different minor from $newest"
+    return 1
+  fi
+
+  local lag=$(( npat - opat ))
+  if (( lag > CLAUDE_MAX_DRIFT )); then
+    echo "drift beyond the bound: $summary — oldest is $lag releases behind $newest (max $CLAUDE_MAX_DRIFT)"
+    return 1
+  fi
+
+  echo "drift: $summary (oldest $lag behind $newest, bound $CLAUDE_MAX_DRIFT)"
   return 0
 }
 

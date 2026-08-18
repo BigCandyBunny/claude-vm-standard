@@ -53,20 +53,85 @@ else
   bad "the version is a full version" "out=$out"
 fi
 
-# --- 3. divergence is REPORTED, not failed --------------------------------
-# Two hosts known to differ. If this ever fails because they have converged,
-# that is the monthly update working, not a broken test — widen the list.
-# .31 was the second host until 2026-08-14, when VM 431 was decommissioned; an
-# unreachable host FAILS by contract, so leaving it here would have broken this
-# suite rather than testing it. Replaced with .20, measured the same day:
-# .28 is 2.1.228 and .20 is 2.1.220.
-CLAUDE_HOSTS=(192.0.2.28 192.0.2.20)
+# --- stubbed hosts, so drift can be tested without a fleet that happens to ---
+# --- disagree. The live fleet is aligned as of 2026-08-18, which made the ---
+# --- old divergence test pass vacuously: it asserted rc==0 against "aligned". ---
+typeset -A STUB_VER
+cv_stub() {
+  local host="${1#leif@}"
+  [[ -n "${STUB_VER[$host]:-}" ]] || return 255
+  print -r -- "${STUB_VER[$host]} (Claude Code)"
+}
+
+# --- 3. drift INSIDE the bound is reported, not failed --------------------
+SSH=(cv_stub)
+STUB_VER=( a 2.1.234  b 2.1.220 )   # 14 behind, inside a 25 bound
+CLAUDE_HOSTS=(a b)
+CLAUDE_MAX_DRIFT=25
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc == 0 )) && [[ "$out" == *drift* ]]; then
+  ok "drift inside the bound is reported without failing ($out)"
+else
+  bad "drift inside the bound" "rc=$rc out=$out"
+fi
+
+# --- 3b. drift BEYOND the bound fails ------------------------------------
+STUB_VER=( a 2.1.234  b 2.1.200 )   # 34 behind
+CLAUDE_HOSTS=(a b)
+CLAUDE_MAX_DRIFT=25
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"34 releases behind"* ]]; then
+  ok "drift beyond the bound fails and names the lag ($out)"
+else
+  bad "drift beyond the bound" "rc=$rc out=$out"
+fi
+
+# --- 3c. exactly at the bound still passes -------------------------------
+STUB_VER=( a 2.1.234  b 2.1.209 )   # exactly 25
+CLAUDE_HOSTS=(a b)
+CLAUDE_MAX_DRIFT=25
 out=$(check_claude_versions 2>&1); rc=$?
 if (( rc == 0 )); then
-  ok "version drift is reported without failing ($out)"
+  ok "a lag exactly at the bound passes ($out)"
 else
-  bad "version drift is reported without failing" "rc=$rc out=$out"
+  bad "boundary" "rc=$rc out=$out"
 fi
+
+# --- 3d. a differing MINOR fails regardless of the patch number -----------
+# Patch numbers reset on a minor bump, so 2.2.1 vs 2.1.234 is not "233 ahead".
+# Comparing patches across minors would read a newer host as catastrophically
+# stale, or a stale one as current.
+STUB_VER=( a 2.2.1  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+CLAUDE_MAX_DRIFT=25
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *minor* ]]; then
+  ok "a differing minor fails rather than being patch-compared ($out)"
+else
+  bad "minor mismatch" "rc=$rc out=$out"
+fi
+
+# --- 3e. an aligned fleet passes and says so ------------------------------
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc == 0 )) && [[ "$out" == *aligned* ]]; then
+  ok "an aligned fleet passes ($out)"
+else
+  bad "aligned" "rc=$rc out=$out"
+fi
+
+# --- 3f. an unparseable version fails, never reads as current -------------
+STUB_VER=( a 2.1.234  b "not-a-version" )
+CLAUDE_HOSTS=(a b)
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )); then
+  ok "an unparseable version fails instead of passing ($out)"
+else
+  bad "unparseable" "rc=$rc out=$out"
+fi
+
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)   # back to live for test 4
 
 # --- 4. an unreachable host FAILS -----------------------------------------
 CLAUDE_HOSTS=(192.0.2.1)          # TEST-NET-1, guaranteed unroutable
