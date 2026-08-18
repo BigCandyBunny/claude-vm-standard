@@ -37,6 +37,7 @@ test:
 	ansible/tests/vm-verify-tests.sh
 	ansible/tests/authoring-host-tests.sh
 	ansible/tests/preflight-negative-tests.sh
+	ansible/tests/tradeflow-bars-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

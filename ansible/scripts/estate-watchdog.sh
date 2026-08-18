@@ -30,6 +30,7 @@ set -u
 
 VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
 VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
+VM222="${WATCHDOG_VM222:-leif@192.0.2.22}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 
 # Absolute path: launchd hands this agent PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
@@ -75,6 +76,10 @@ OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
 # because a watchdog reading a file nobody writes reports "never run" forever
 # and a wrapper writing a file nobody reads is not wired to anything.
 VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
+# Last night's bar counts, so the report can say what the nightly ADDED rather
+# than only what exists. A total alone cannot distinguish a healthy estate from
+# one whose ingestion died a month ago.
+TRADEFLOW_STATE="${WATCHDOG_TRADEFLOW_STATE:-$HOME/.tradeflow-bars-state}"
 VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # Machines whose ~/.claude may hold standard work GitHub has not got. NOT "the
 # canonical machine" — GitHub is canonical, and this is the list of places a
@@ -432,6 +437,84 @@ check_standard_pushed() {
 # true, "this has not run in three weeks" is the actionable finding and the
 # recorded FAIL is three-week-old information — the same ordering argument as
 # the dangling-import check in verify.yml.
+# --- .22: the trade-flow nightly -------------------------------------------
+#
+# tradeflow-lake-refresh.timer (23:01 on .22) is the estate's only market-data
+# ingestion. It reports the TOTAL and the DELTA, because a total alone cannot
+# separate a healthy estate from one whose ingestion died a month ago -- the row
+# count reads identically either way, which is this repo's whole bug class.
+#
+# The verdict does not re-derive a market calendar: an unchanged count is normal
+# every weekend and every holiday, and a check that fires on those is a
+# permanent false alarm. It asks .22's own unit for its last Result instead,
+# because refresh_lake.py already runs the coverage gate against IBKR's trading
+# hours and is a better oracle than anything reconstructible here.
+#
+# Reference numbers: one regular session is 78 five-minute bars x 27 symbols =
+# 2106, plus 27 daily bars. Measured on the 2026-08-17 run.
+
+check_tradeflow_bars() {
+  local raw min5 daily last svc prev p5 pd d5 dd
+
+  raw=$("${SSH[@]}" "$VM222" '
+    export XDG_RUNTIME_DIR=/run/user/$(id -u)
+    m=$(sudo -u postgres psql -d tradeflow -Atc "SELECT count(*) FROM bars_5min" 2>/dev/null)
+    d=$(sudo -u postgres psql -d tradeflow -Atc "SELECT count(*) FROM bars_daily" 2>/dev/null)
+    t=$(sudo -u postgres psql -d tradeflow -Atc "SELECT max(timestamp) FROM bars_5min" 2>/dev/null)
+    s=$(systemctl --user show tradeflow-lake-refresh.service -p Result --value 2>/dev/null)
+    printf "%s|%s|%s|%s\n" "$m" "$d" "$t" "$s"
+  ' 2>/dev/null) || {
+    print -r -- "cannot reach $VM222 or the query failed — no counts read"
+    return 1
+  }
+
+  min5="${raw%%|*}"; raw="${raw#*|}"
+  daily="${raw%%|*}"; raw="${raw#*|}"
+  last="${raw%%|*}"; svc="${raw#*|}"
+
+  # Absence must never read as zero. An empty psql result and a genuine count of
+  # 0 are different facts, and the .26 exporter spent ten months proving that a
+  # caller which cannot tell them apart reports "no data" forever.
+  [[ "$min5" == <-> && "$daily" == <-> ]] || {
+    print -r -- "unreadable counts from $VM222 (min5='${min5:0:40}' daily='${daily:0:40}')"
+    return 1
+  }
+
+  # Compare BEFORE recording, and record only on a good read, so one unreachable
+  # morning cannot silently rebase the baseline the next delta is measured from.
+  if [[ -s "$TRADEFLOW_STATE" ]]; then
+    prev=$(head -1 "$TRADEFLOW_STATE")
+    p5="${prev%% *}"; pd="${prev##* }"
+  fi
+
+  if [[ "${p5:-}" == <-> && "${pd:-}" == <-> ]]; then
+    d5=$(( min5 - p5 )); dd=$(( daily - pd ))
+    if (( d5 < 0 || dd < 0 )); then
+      print -r -- "rows LOST since the last run: bars_5min $p5 -> $min5, bars_daily $pd -> $daily"
+      return 1
+    fi
+  fi
+
+  print -r -- "$min5 $daily" > "$TRADEFLOW_STATE"
+
+  # Counts can sit still and look fine while the job that fills them is dead, so
+  # the unit's own verdict is part of this one rather than a separate line.
+  # An ABSENT Result is a failure, not a skip. If the ssh hop cannot reach the
+  # user manager the field comes back empty, and treating that as "fine" would
+  # rebuild the exact hole this check exists to close.
+  if [[ "$svc" != "success" ]]; then
+    print -r -- "the nightly FAILED on .22 (Result=${svc:-unreadable}) — $min5 min5, $daily daily, last bar ${last:-none}"
+    return 1
+  fi
+
+  if [[ "${p5:-}" == <-> && "${pd:-}" == <-> ]]; then
+    print -r -- "$min5 min5 (+$d5) · $daily daily (+$dd) · last bar ${last:-none}"
+  else
+    print -r -- "$min5 min5 · $daily daily · last bar ${last:-none} (baseline, no previous run to compare)"
+  fi
+  return 0
+}
+
 check_fleet_verify() {
   local f="${VERIFY_STATUS}"
   local line state detail age_h age_d
@@ -548,6 +631,13 @@ run_checks() {
   # imports, the byte-identical mirror against the golden checkout, the hook end
   # to end, the shell standard, and the control-node ssh account.
   check "weekly fleet verify" check_fleet_verify
+
+  print -r -- ""
+  print -r -- "## vm-222 — trade-flow nightly"
+  # Totals AND the delta: the number that matters is what last night ADDED, not
+  # what exists. One regular session is 2106 min5 bars and 27 daily across the
+  # 27-symbol universe.
+  check "market data ingested" check_tradeflow_bars
 
   print -r -- ""
   print -r -- "## the standard — is it all on GitHub?"
