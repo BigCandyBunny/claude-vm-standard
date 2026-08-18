@@ -1,0 +1,61 @@
+---
+# Weekly Claude Code update across the Claude fleet.
+#
+# Split out from update.yml deliberately. That playbook patches the OS monthly,
+# runs serial:1 and reboots dvlp hosts; Claude Code ships several releases a
+# week, so binding its cadence to apt's meant a host could sit a month behind.
+# This touches nothing but the tool, so it needs no serialisation and no reboot.
+#
+# The bound it exists to hold is asserted elsewhere: estate-watchdog.sh fails
+# when the oldest host is more than CLAUDE_MAX_DRIFT releases behind the newest.
+# That is also what notices if THIS job stops firing -- a stalled updater shows
+# up as drift within a week or two, so it needs no separate liveness check.
+#
+# Run by hand:  ansible-playbook claude-update.yml
+# One host:     ansible-playbook claude-update.yml --limit vm-420
+
+- name: Update Claude Code on the Claude fleet
+  hosts: claude_vms
+  gather_facts: false
+
+  tasks:
+    # A login zsh: ~/.local/bin is on PATH via ~/.zprofile, and a bare `claude`
+    # would not otherwise resolve under a non-interactive ssh.
+    #
+    # failed_when: false -- a host that cannot update is reported here and
+    # caught by the watchdog's drift bound. Aborting the play would leave the
+    # remaining hosts unupdated, which is a worse outcome than a stale one.
+    - name: Update Claude Code
+      ansible.builtin.shell:
+        cmd: zsh -lc 'command -v claude >/dev/null 2>&1 && claude update 2>&1 || echo "not installed"'
+      register: claude_update
+      changed_when: claude_update.stdout is search('Successfully updated')
+      failed_when: false
+
+    # The version AFTER the update, read separately rather than parsed out of
+    # the updater's prose. `claude update` prints "Successfully updated ... to
+    # version X" on a change and something else when already current, so
+    # deriving state from it means writing a parser for two message shapes that
+    # the tool is free to reword.
+    - name: Read the resulting version
+      ansible.builtin.command:
+        cmd: zsh -lc 'claude --version'
+      register: claude_version
+      changed_when: false
+      failed_when: false
+
+    # This is the assertion. An empty or unparseable version means the host has
+    # no working claude regardless of what the updater printed -- absence must
+    # not read as success, which is the failure shape this estate keeps meeting.
+    - name: A host must end with a parseable version
+      ansible.builtin.assert:
+        that:
+          - claude_version.stdout is regex('[0-9]+\.[0-9]+\.[0-9]+')
+        fail_msg: >-
+          claude is missing or unparseable after the update
+          (update said: {{ claude_update.stdout | default('') | truncate(80) }};
+          version said: {{ claude_version.stdout | default('') | truncate(40) }})
+
+    - name: Report the version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} -> {{ claude_version.stdout | trim }}"

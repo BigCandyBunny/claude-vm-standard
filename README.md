@@ -698,6 +698,47 @@ estate had ever had was typed by hand. It is launchd rather than cron for the re
 [Scheduling](#scheduling--launchd-not-cron): cron skips a job outright when the Mac is asleep at the
 scheduled minute, which for 05:30 Monday is most weeks.
 
+## Updating Claude Code — weekly, and bounded
+
+```
+cd ansible && ansible-playbook claude-update.yml          # whole fleet
+ansible-playbook claude-update.yml --limit vm-420         # one host
+```
+
+`claude-update.yml` runs `claude update` across `claude_vms` and then asserts each host ends with a
+**parseable version**, read separately rather than parsed out of the updater's prose — `claude update`
+words its output differently for "updated" and "already current", and deriving state from either is
+writing a parser for messages the tool is free to reword.
+
+Scheduled as `no.justresults.claude-update`, **04:30 Mondays**, running `scripts/claude-update.sh`:
+
+```
+cp ansible/scripts/no.justresults.claude-update.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.claude-update.plist
+tail -f ~/Library/Logs/claude-update.log
+```
+
+The Monday ordering is deliberate: this converges the fleet at 04:30, `vm-verify` asserts it at 05:30,
+and the watchdog reports at 06:40 — so the drift bound is judged against a fleet that has just had its
+chance to converge, not one about to. 04:30 rather than 05:00 keeps it clear of `monthly-update`'s
+slot on a first-of-the-month Monday.
+
+**Why weekly and not part of `update.yml`.** Claude Code ships several releases a week; binding it to
+the monthly apt run let hosts sit a month behind. On 2026-08-18 the fleet held **five versions across
+eight hosts**, 2.1.220 to 2.1.234 — fourteen releases — and nothing failed, because the watchdog only
+alarmed on a *missing* claude. `update.yml` keeps its own `claude update` step as a backstop; it is
+harmless when this job has already run.
+
+**The bound is the point.** `estate-watchdog.sh` fails when the oldest host is more than
+`CLAUDE_MAX_DRIFT` releases behind the newest — **7**, about nine days at the observed cadence, so one
+missed Monday does not alarm and two do. That figure and this job's cadence are a pair: loosen the
+bound if the weekly job goes away, or it goes red in a window nothing is going to close. A test pins
+the default at 7 by reading it out of the script, so editing one without the other fails the gate.
+
+That bound is also this job's liveness check. An updater that stops firing shows up as drift within a
+week or two, so unlike `vm-verify` it writes no status file — a second mechanism watching the first
+would be a check with nothing of its own to say.
+
 The wrapper exists for the same three reasons `monthly-update.sh` does — launchd supplies no useful
 `PATH`, no working directory and no ssh-agent — plus a fourth that is specific to a verifier: **a
 run that reached no hosts must not report a healthy fleet.** Ansible counts "no hosts matched" as

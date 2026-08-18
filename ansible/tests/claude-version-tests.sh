@@ -131,6 +131,17 @@ else
   bad "unparseable" "rc=$rc out=$out"
 fi
 
+# --- 3g. the DEFAULT bound is 7, pinned ----------------------------------
+# The number is the contract between this check and the weekly updater. Reading
+# it from the script rather than restating it, so a silent edit to one without
+# the other fails here instead of in six days of unnoticed drift.
+default_drift=$(sed -n 's/^CLAUDE_MAX_DRIFT="\${WATCHDOG_CLAUDE_MAX_DRIFT:-\([0-9]*\)}"/\1/p' "$WATCHDOG")
+if [[ "$default_drift" == "7" ]]; then
+  ok "the default drift bound is 7, matching the weekly update cadence"
+else
+  bad "default bound" "expected 7, script says '${default_drift:-<unset>}'"
+fi
+
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)   # back to live for test 4
 
 # --- 4. an unreachable host FAILS -----------------------------------------

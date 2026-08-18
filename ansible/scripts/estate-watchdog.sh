@@ -84,13 +84,13 @@ TRADEFLOW_STATE="${WATCHDOG_TRADEFLOW_STATE:-$HOME/.tradeflow-bars-state}"
 # How many patch releases a host may sit behind the newest one in the estate
 # before the drift becomes a FAILURE rather than a note.
 #
-# 25 is not arbitrary: Claude Code shipped 2.1.220 -> 2.1.234 in the 18 days to
-# 2026-08-18, about 0.8 releases a day, so ~25 is a month of releases -- the same
-# bound update.yml states in prose ("what is wanted is not version equality but a
-# bound on how stale any host gets, which is this: one month"). Tightening this
-# below a month requires updating more often than monthly, or it just goes red
-# in the window the monthly run was always going to close.
-CLAUDE_MAX_DRIFT="${WATCHDOG_CLAUDE_MAX_DRIFT:-25}"
+# 7 releases, paired with the WEEKLY updater. Claude Code shipped 2.1.220 ->
+# 2.1.234 in the 18 days to 2026-08-18, about 0.8 releases a day, so 7 is roughly
+# nine days: one missed Monday does not alarm, two do. It was 25 (a month) for
+# exactly as long as updates were monthly -- claude-update.yml and its 04:30
+# Monday agent are what make the tighter bound honest. Loosen this if the weekly
+# job goes away, or it goes red in a window nothing is going to close.
+CLAUDE_MAX_DRIFT="${WATCHDOG_CLAUDE_MAX_DRIFT:-7}"
 VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # Machines whose ~/.claude may hold standard work GitHub has not got. NOT "the
 # canonical machine" — GitHub is canonical, and this is the list of places a
