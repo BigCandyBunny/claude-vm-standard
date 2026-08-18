@@ -394,7 +394,6 @@ at **09:07 on the 1st and 15th of each month**. It regenerates the Claude Code u
 `~/.claude/usage-data/` and raises a macOS notification when it lands.
 
 ```
-cp ansible/scripts/insights-report.sh ~/.claude/scripts/
 cp ansible/scripts/no.justresults.claude-insights.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.claude-insights.plist
 launchctl kickstart gui/$(id -u)/no.justresults.claude-insights   # run now
@@ -471,12 +470,12 @@ disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`**
 present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
 not got. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
 
-Deploy it the same way as the insights report — the script is run from `~/.claude/scripts/`, not
-from this checkout:
+Deploy it the same way as the insights report. **The agent runs the script straight from this
+checkout** — there is no copy step, so a `git pull` is the whole deploy:
 
 ```
-cp ansible/scripts/estate-watchdog.sh ~/.claude/scripts/
-~/.claude/scripts/estate-watchdog.sh          # run it once and read the report
+cp ansible/scripts/no.justresults.estate-watchdog.plist ~/Library/LaunchAgents/
+ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 12 tests; the weekly verify, both halves

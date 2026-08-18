@@ -5,10 +5,12 @@
     <key>Label</key>
     <string>no.justresults.vm-verify</string>
 
-    <!-- Run from the checkout, like no.justresults.vm-update and unlike the
-         watchdog's ~/.claude/scripts copy. Both wrappers drive ansible out of
-         this repo, so pointing launchd at the repo removes a copy step that can
-         silently go stale — the agent then runs whatever the checkout says. -->
+    <!-- Run from the checkout, like every other agent since 2026-08-18. Both
+         wrappers drive ansible out of this repo, so pointing launchd at the repo
+         removes a copy step that can silently go stale — the agent then runs
+         whatever the checkout says. That risk was not hypothetical: the watchdog
+         kept its own ~/.claude/scripts copy, and a merged fix removing a
+         destroyed host sat inert for a day while the stale copy kept alarming. -->
     <key>ProgramArguments</key>
     <array>
         <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/vm-verify.sh</string>

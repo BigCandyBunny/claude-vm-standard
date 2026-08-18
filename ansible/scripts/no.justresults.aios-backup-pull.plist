@@ -5,9 +5,12 @@
     <key>Label</key>
     <string>no.justresults.aios-backup-pull</string>
 
+    <!-- Run from the checkout, not a copy under ~/.claude/scripts. The copy was
+         the design until 2026-08-18, when a merged fix sat inert for a day
+         because nothing synced it and the stale copy kept running. -->
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/leifnaess/.claude/scripts/aios-backup-pull.sh</string>
+        <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/aios-backup-pull.sh</string>
     </array>
 
     <key>RunAtLoad</key>
