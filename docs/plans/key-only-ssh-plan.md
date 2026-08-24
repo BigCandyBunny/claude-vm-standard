@@ -1,6 +1,6 @@
 # Key-only SSH across the Linux fleet
 
-**Status: phases 1-2 DONE 2026-08-24. Phases 3-4 need approval.**
+**Status: phases 1-3 DONE 2026-08-24. Phase 4 declined — see below.**
 Written 2026-08-24. Scope: the nine `linux_vms` guests. `.27` (VM 327, Windows Server 2025) is
 excluded and needs no exclusion rule — it carries no Proxmox tag, so it is in no Ansible group.
 
@@ -194,14 +194,55 @@ so a locked `leif` plus a broken key means a rescue boot, not a login. The passw
 over the network once phase 3 lands. Leave it set on the eight, and treat `.23` as the host with no
 console fallback rather than as the model.
 
+### Phase 3 — RESULT, 2026-08-24
+
+Ran as `ansible/harden-ssh.yml`, `serial: 1`, canary on `vm-420` first. **All nine hosts now answer
+`publickey` and nothing else**, and the play is idempotent (`changed=0` on a second run). Preflight
+19/19 after.
+
+**The canary failed, and it failed for a reason this plan had backwards.** The drop-in was named
+`60-key-only.conf` on the reasoning that it sorts *after* `50-cloud-init.conf` and therefore wins.
+sshd_config takes the **first** value it obtains, not the last — the same rule this repo's CLAUDE.md
+already records for `ssh_config`. Measured on `vm-420`: the file sat in place reading
+`PasswordAuthentication no` while `sshd -T` reported `passwordauthentication yes`, because
+`50-cloud-init.conf` was read first.
+
+What made it convincing was that **half of it worked**: `KbdInteractiveAuthentication no` applied,
+since nothing earlier in the config set that key. A file that is partly obeyed looks installed. The
+final assertion — asking the server what it *offers* rather than reading its config — is the only
+reason this was caught rather than shipped:
+
+```
+vm-420 (192.0.2.20) offers 'publickey,password'. Anything but 'publickey' means a
+password path survives ...
+```
+
+Renamed to `10-key-only.conf`, read before `50-cloud-init.conf`, and the canary passed. The stale
+`60-` file was removed from `vm-420` by hand; no other host ever had one.
+
+`.22` was the host I could not predict — `UsePAM no` with keyboard-interactive offered. It closed
+like the rest.
+
+The phase-1 host-to-host pairs were re-checked afterwards and all four still authenticate:
+`.16 → .21`, `.25 → .28`, `.20 → .30`, `.28 → itself`.
+
+**Rollback, per host:** `sudo rm /etc/ssh/sshd_config.d/10-key-only.conf && sudo systemctl reload ssh`.
+
+### Phase 4 — declined
+
+Locking `leif`'s password, as `.23` has it, stays undone deliberately. Root is locked on every host,
+so the account password is the only console login left, and the network path to it is closed now
+anyway. `.23` is the host with no way back in, not the model to copy.
+
 ## Assumptions I could not verify with a command
 
 - **Nothing outside the estate logs in with a password.** The 90-day journal covers what the hosts
   recorded; a shorter retention or a rotated journal would hide older paths. `.22`, `.23`, `.24` were
   not counted at all — they already refuse passwords, so a fallback there would have failed, not
   been logged.
-- **`.186` is not identified.** It authenticated to `.28` on 2026-05-26, and was absent from the LAN
-  when phase 1 ran.
+- **`.186` was a DHCP lease, not a machine** — confirmed by Leif on 2026-08-24: nothing is active at
+  that address and it is handed out dynamically. So no static host depended on password auth. A
+  device that turns up needing in gets a key the way phase 1 gave the others one.
 - **Whether Hermes, the aios jobs or any cron on `.15`/`.25` shell out to `ssh` with a password.**
   The journal shows the logins but not what invoked them; `.25 → .28` on 2026-08-14 is recent enough
   to be a scheduled job rather than a person.

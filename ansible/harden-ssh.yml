@@ -1,0 +1,146 @@
+---
+# Phase 3 of docs/plans/key-only-ssh-plan.md: make every Linux guest key-only.
+#
+# Both directives, not just the obvious one. `PasswordAuthentication no` alone
+# leaves PAM's keyboard-interactive path open wherever `UsePAM yes` -- measured
+# on vm-225 on 2026-08-24, which went from offering `publickey,password` to
+# offering `publickey,keyboard-interactive` and was no more key-only than before.
+#
+# Run only after phase 1: every host-to-host path that was falling back to a
+# password needs a key first, or this locks it out. The plan records which pairs
+# those were and how they were verified.
+#
+#   ansible-playbook harden-ssh.yml --check --diff     # what would change
+#   ansible-playbook harden-ssh.yml
+#   ansible-playbook harden-ssh.yml --limit vm-420     # one host
+#
+# Rollback, per host, from a session that is already open:
+#   sudo rm /etc/ssh/sshd_config.d/60-key-only.conf && sudo systemctl reload ssh
+# With no session open the way back is the Proxmox console, logging in as `leif`
+# with a password -- which is why phase 4 of the plan (locking that password) is
+# recommended against.
+- name: Key-only SSH on the Linux fleet
+  hosts: linux_vms
+  gather_facts: false
+  # One host at a time. A host that ends up refusing keys is a host reachable
+  # only from the Proxmox console, so the play must stop at the first one rather
+  # than carry the same mistake to the rest.
+  serial: 1
+
+  vars:
+    key_only_conf: /etc/ssh/sshd_config.d/10-key-only.conf
+
+  tasks:
+    # The .25 class of failure, asserted before anything is written: that host's
+    # sshd_config said `Include /etc/ssh/sshd_config.d` with no `/*.conf`, so
+    # every drop-in in it had been dead since Oct 2024. Writing this play's file
+    # on such a host changes nothing and reports `changed`.
+    - name: Assert the drop-in directory is actually included
+      ansible.builtin.command:
+        cmd: grep -qE '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$' /etc/ssh/sshd_config
+      register: include_glob
+      changed_when: false
+      failed_when: include_glob.rc != 0
+      become: true
+      # Read-only, and the single most useful thing a dry run can tell you: a
+      # host whose include is broken would take the drop-in and ignore it.
+      check_mode: false
+
+    - name: Install the key-only drop-in
+      ansible.builtin.copy:
+        dest: "{{ key_only_conf }}"
+        content: |
+          # Installed by claude-vm-standard/ansible/harden-ssh.yml.
+          # Both directives: PasswordAuthentication alone leaves PAM's
+          # keyboard-interactive path open wherever UsePAM is yes.
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+        owner: root
+        group: root
+        mode: "0644"
+        # 10-, so it is read BEFORE 50-cloud-init.conf, which is where the
+        # `yes` lives on .20 .21 .28 .29 .30. sshd_config takes the FIRST value
+        # it obtains, not the last -- the same rule as ssh_config, and the first
+        # cut of this play got it backwards. Named 60-, it was installed on
+        # vm-420 on 2026-08-24, parsed, and lost: `sshd -T` still said
+        # `passwordauthentication yes` while the file sat there reading `no`.
+        # Its KbdInteractive line DID apply, because nothing earlier set that
+        # one -- so half the file worked, which is how this looks correct.
+        validate: /usr/sbin/sshd -t -f %s
+      become: true
+      notify: Reload ssh
+
+    # The file validates alone; this proves the WHOLE config still parses with it
+    # in place, which is the thing a reload will act on.
+    - name: Assert the complete sshd config still parses
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -t
+      register: sshd_parse
+      changed_when: false
+      failed_when: sshd_parse.rc != 0
+      become: true
+
+    - name: Reload ssh now rather than at the end of the play
+      ansible.builtin.meta: flush_handlers
+
+    # Both checks run from the control node over a NEW connection. The one
+    # Ansible is holding is already authenticated and would pass whatever the
+    # daemon now believes.
+    - name: Assert a fresh key login still works from the control node
+      ansible.builtin.command:
+        cmd: >-
+          ssh -o BatchMode=yes -o PasswordAuthentication=no
+          -o KbdInteractiveAuthentication=no -o ConnectTimeout=8
+          leif@{{ ansible_host }} true
+      delegate_to: localhost
+      become: false
+      register: fresh_login
+      changed_when: false
+      failed_when: fresh_login.rc != 0
+      # A dry run has changed nothing, so there is no after-state to assert.
+      when: not ansible_check_mode
+
+    # The server's own answer, not a reading of its config: -o
+    # PreferredAuthentications=none attempts nothing and the refusal names every
+    # method still on offer. `publickey` and nothing else is the whole goal.
+    # failed_when: false because the refusal IS the answer -- this connection is
+    # meant to fail, at rc 255, having attempted nothing. No pipe, so the parsing
+    # happens in Jinja rather than in a shell whose exit status would have to be
+    # discarded twice.
+    - name: Read back the authentication methods the host offers
+      ansible.builtin.command:
+        cmd: >-
+          ssh -o BatchMode=yes -o PreferredAuthentications=none -o ConnectTimeout=8
+          leif@{{ ansible_host }} true
+      delegate_to: localhost
+      become: false
+      register: offered
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert the host offers publickey and nothing else
+      ansible.builtin.assert:
+        that: methods == 'publickey'
+        fail_msg: >-
+          {{ inventory_hostname }} ({{ ansible_host }}) offers '{{ methods }}'.
+          Anything but 'publickey' means a password path survives, and
+          'unreadable' means the probe itself did not answer -- neither is a pass.
+          Roll back with: sudo rm {{ key_only_conf }} && sudo systemctl reload ssh
+        success_msg: "{{ inventory_hostname }} offers publickey only."
+      when: not ansible_check_mode
+      vars:
+        # An unparseable refusal must never read as success, so the default is a
+        # word that fails the comparison rather than an empty string.
+        methods: >-
+          {{ (offered.stderr | regex_search('Permission denied \(([^)]*)\)', '\1')
+              | default(['unreadable'], true) | first | default('unreadable', true)) | trim }}
+
+  handlers:
+    # Reload, not restart: reload cannot drop the listening socket, so a session
+    # that is open stays open and remains the way back in.
+    - name: Reload ssh
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      become: true

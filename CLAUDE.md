@@ -45,6 +45,7 @@ ansible/provision-shell.yml          # the shell standard: starship + micro + do
 ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
+ansible/harden-ssh.yml               # key-only sshd; serial:1, asserts what the host OFFERS
 ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM
 ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
