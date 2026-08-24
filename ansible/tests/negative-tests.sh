@@ -133,6 +133,23 @@ build_fixture
 printf '\n<!-- stale: deployed before the last change -->\n' >>"$FIXTURE/house/python.md"
 run_case "a present-but-stale file is caught" "differ from"
 
+# 8. A host wired with FEWER guard modes than the standard. The 2026-08-24 gap:
+#    `guard.py ci` ran on two machines for eight days, seven hosts had never run
+#    a repo's declared gate, and every check above passed on them -- "PreToolUse
+#    is defined" is true of a host with one hook in it.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'DROP_CI'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+for group in s["hooks"]["PreToolUse"]:
+    group["hooks"] = [
+        h for h in group["hooks"] if not h["command"].endswith("guard.py ci")
+    ]
+json.dump(s, open(p, "w"), indent=2)
+DROP_CI
+run_case "a guard mode the standard wires but the host does not is caught" "does not wire"
+
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

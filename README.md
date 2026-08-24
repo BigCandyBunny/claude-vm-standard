@@ -61,7 +61,9 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   only, so on seven hosts the gate a repo declared in its own `guard.toml` had never run once. The
   merge is recursive but not additive **within** a key — `hooks` is replaced wholesale — so the
   hand-wired copy on `.22` was removed by the very deploy that would have carried it, had it been
-  in the standard. Anything wired on one machine is wired nowhere until it is in this file.
+  in the standard. Anything wired on one machine is wired nowhere until it is in this file, and
+  `verify.yml` now asserts the modes themselves rather than only that `PreToolUse` exists — that
+  older check is true of a host with a single hook in it, which is how seven hosts passed.
 - The `pyright-lsp@claude-plugins-official` plugin, and a PATH line in
   `.profile`/`.zprofile`/`.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in
   whatever shell Claude Code spawns. **`.zshrc` is not in that list** — `provision-shell.yml`

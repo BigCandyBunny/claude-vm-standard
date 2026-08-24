@@ -220,6 +220,42 @@
           Re-run deploy-claude-standard.yml.
         success_msg: "settings.json carries the standard's hooks, statusline and plugin."
 
+    # WHICH modes are wired, not merely that the three event keys exist. The
+    # check above passes on a host whose PreToolUse has one hook in it, and that
+    # is not hypothetical: `guard.py ci` was implemented on 2026-08-16, wired by
+    # hand on bb and vm-222, and absent from settings.standard.json until
+    # 2026-08-24 -- so seven hosts never once ran a repo's declared [ci] gate and
+    # every check here reported them healthy. A mode that is deployed nowhere is
+    # indistinguishable from a mode that does not exist.
+    #
+    # Superset, not equality: extra local hooks are a machine's own business.
+    # The failure this catches is ABSENCE, which is the direction that goes
+    # quiet.
+    - name: Assert every guard mode the standard wires is actually wired here
+      ansible.builtin.assert:
+        that: standard_modes | difference(vm_modes) | length == 0
+        fail_msg: >-
+          settings.json on {{ inventory_hostname }} does not wire
+          {{ standard_modes | difference(vm_modes) | join(', ') }}.
+          The standard wires {{ standard_modes | join(', ') }}; this host has
+          {{ vm_modes | join(', ') or 'none' }}. Those guards cannot fire here.
+          Re-run deploy-claude-standard.yml.
+        success_msg: "guard modes wired: {{ vm_modes | join(', ') }}."
+      vars:
+        standard_settings: "{{ lookup('file', 'files/settings.standard.json') | from_json }}"
+        standard_commands: >-
+          {{ standard_settings.hooks | dict2items | map(attribute='value') | flatten
+             | map(attribute='hooks') | flatten | map(attribute='command') | list }}
+        vm_commands: >-
+          {{ (vm_settings.hooks | default({})) | dict2items | map(attribute='value') | flatten
+             | map(attribute='hooks') | flatten | map(attribute='command') | list }}
+        standard_modes: >-
+          {{ standard_commands | select('search', 'guard\.py')
+             | map('regex_replace', '.*guard\.py\s+(\w+).*', '\1') | unique | sort }}
+        vm_modes: >-
+          {{ vm_commands | select('search', 'guard\.py')
+             | map('regex_replace', '.*guard\.py\s+(\w+).*', '\1') | unique | sort }}
+
     # Defect 1 of six: the PostToolUse hook read $CLAUDE_TOOL_FILE_PATH, which
     # Claude Code does not set. Hook input is JSON on stdin. It had never run.
     - name: Assert the PostToolUse hook reads stdin, not the environment

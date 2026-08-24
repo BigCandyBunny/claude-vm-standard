@@ -757,7 +757,7 @@ run_checks() {
   print -r -- "## fleet — Claude Code"
   check "claude installed everywhere" check_claude_versions
   # The standard itself, not merely the binary. This is the only line in the
-  # report that speaks for verify.yml's 36 assertions per host — the house
+  # report that speaks for verify.yml's 37 assertions per host — the house
   # imports, the byte-identical mirror against the golden checkout, the hook end
   # to end, the shell standard, and the control-node ssh account.
   check "weekly fleet verify" check_fleet_verify
