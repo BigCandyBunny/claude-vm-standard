@@ -599,6 +599,15 @@ Class comes from the VMID range, not the description prefix, because description
 `vm-421` still read `temp-nfs-ubuntu206`, inherited from template 8001 and never updated. An
 unrecognised VMID is classed `other` and therefore never auto-rebooted.
 
+**"The fleet" is nine Linux guests, and the estate is not.** VM **327** (`.27`, name `win`) is
+Windows Server 2025 — `ostype: win11`, OVMF, TPM — and carries neither tag, so it appears in no group
+here and no playbook in this repo has ever addressed it. `proxmox-estate` records it as out of scope
+for Tofu; this line exists because nothing in *this* repo did, and the omission reads as "there is no
+such host" rather than "it is excluded on purpose". It answers SSH on 22 with a host key of its own,
+so a LAN sweep finds it looking exactly like a fleet member. Scope host work to
+`ansible-inventory --graph claude_vms` (or `linux_vms`), never to a /24 or a hand-typed list — the
+hand-typed list is how `.23` went unwatched.
+
 ## Use
 1. Wherever you edit `~/.claude` — the laptop, `bb`, either — **commit and push**. An edit that stays
    in a working tree reaches no VM, and preflight fails rather than deploying around it.
