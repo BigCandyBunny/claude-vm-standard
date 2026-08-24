@@ -152,7 +152,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the eight suites that need no fleet — 90 checks in all:
+playbook, then the suites that need no fleet — 115 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -164,6 +164,9 @@ playbook, then the eight suites that need no fleet — 90 checks in all:
 | `vm-verify-tests.sh` | the weekly verify — the wrapper and the watchdog's reader |
 | `authoring-host-tests.sh` | unpushed standard work, and the one machine list |
 | `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
+| `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
+| `claude-update-tests.sh` | the weekly updater, including that launchd's PATH still finds ansible |
+| `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
@@ -465,7 +468,7 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 37 things across four
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 39 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
 backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
 disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
@@ -480,8 +483,10 @@ cp ansible/scripts/no.justresults.estate-watchdog.plist ~/Library/LaunchAgents/
 ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
-ansible/tests/vm-verify-tests.sh              # 12 tests; the weekly verify, both halves
+ansible/tests/vm-verify-tests.sh              # 13 tests; the weekly verify, both halves
 ansible/tests/authoring-host-tests.sh         # 9 tests; unpushed standard work, and the one list
+ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
+ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
 ```
 
 **Is the standard all on GitHub?** (added 2026-08-16). Three lines: one per machine in
@@ -735,9 +740,42 @@ missed Monday does not alarm and two do. That figure and this job's cadence are 
 bound if the weekly job goes away, or it goes red in a window nothing is going to close. A test pins
 the default at 7 by reading it out of the script, so editing one without the other fails the gate.
 
-That bound is also this job's liveness check. An updater that stops firing shows up as drift within a
-week or two, so unlike `vm-verify` it writes no status file — a second mechanism watching the first
-would be a check with nothing of its own to say.
+**That bound is not this job's liveness check, and the claim that it was cost a week.** `CLAUDE_MAX_DRIFT`
+compares hosts to *each other*, so a fleet that stops updating **together** stays at spread 0 and reports
+`aligned` — on a version of any age. That is exactly what happened: the 2026-08-24 04:30 firing, the first
+that was launchd's rather than a terminal's, died on `ansible-inventory: command not found` having updated
+nothing, and the report that morning said the fleet was aligned at 2.1.234 while upstream stood at 2.1.241.
+Two mechanisms replace the claim, which is the pair CLAUDE.md demands of every scheduled job — one for
+"a run failed", one for "runs stopped happening":
+
+- **`claude-update` is now in the watchdog's agent loop.** It was never there; its plist shipped with the
+  job on 2026-08-18 and nothing watched it. `tests/agent-coverage-tests.sh` now fails the gate if any
+  `scripts/no.justresults.*.plist` has no entry in that loop, so the next scheduled job cannot be added
+  unwatched.
+- **The fleet is compared to the release, not only to itself.** `CLAUDE_MAX_UPSTREAM_LAG` — **10**, about
+  nine days at the measured 0.8–1.2 releases a day — fails when the **oldest** host is that far behind the
+  version `claude update` would install. Oldest, not newest: `.22` sat at 2.1.238 that morning while seven
+  hosts sat at 2.1.234, and anchoring on the newest lets one hand-updated host speak for the fleet.
+
+The reference is the CLI's own manifest, `claude-code-releases/**latest**` — not npm. The two disagree:
+on 2026-08-24 npm's `stable` tag said 2.1.231 while `latest` said 2.1.241, and the fleet sets no
+`autoUpdatesChannel`, whose default inside the binary is `latest`. Pointing the check at `stable` would
+have reported a stalled fleet as *ahead* of upstream, for ever. A manifest that cannot be read is a failed
+check, never a passing one, and a fleet genuinely ahead of a rolled-back channel passes and says so.
+
+Unlike `vm-verify` this job still writes no status file: the fleet's own version *is* the record, and
+falling behind `latest` is what a stopped updater looks like from the outside.
+
+**A check is only as wide as its host list.** The watchdog's `CLAUDE_HOSTS` is hardcoded on purpose —
+launchd hands the agent neither `ansible` on `PATH` nor a Proxmox token, and a watchdog that cannot run
+is worse than one needing an edit when the fleet changes — but the cost is that it can fall behind the
+tag it mirrors, and it had. `vm-423` (`.23`) joined `claude_vms`, `claude-update.yml` updated it every
+week, and the watchdog checked it nowhere until 2026-08-24; the list now holds all nine. Compare it
+against `ansible-inventory --graph claude_vms` whenever the tag changes.
+
+The 2026-08-24 recovery, for the record: `launchctl start no.justresults.claude-update` →
+`inventory resolved 9 host(s)` → `9 hosts, 0 failed`, every host on 2.1.241, and the watchdog's line
+became `aligned: 2.1.241 x9 — current with upstream 2.1.241`.
 
 The wrapper exists for the same three reasons `monthly-update.sh` does — launchd supplies no useful
 `PATH`, no working directory and no ssh-agent — plus a fourth that is specific to a verifier: **a

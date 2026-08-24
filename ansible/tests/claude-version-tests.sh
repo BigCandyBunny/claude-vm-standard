@@ -30,6 +30,16 @@ eval "$(sed -n '/^check_claude_versions() {/,/^}/p' "$WATCHDOG")"
 typeset -f check_claude_versions >/dev/null || {
   print -r -- "could not extract check_claude_versions from $WATCHDOG"; exit 1; }
 
+# The upstream reference is a FUNCTION in the watchdog precisely so it can be
+# replaced here: every case below is offline and deterministic, and none of them
+# reaches storage.googleapis.com. The drift cases that predate the upstream
+# comparison set the lag bound out of the way and say so; the upstream dimension
+# is exercised on its own in 3h-3p.
+STUB_UPSTREAM=2.1.241
+claude_upstream_latest() { print -r -- "$STUB_UPSTREAM" }
+CLAUDE_RELEASE_URL="https://example.invalid/claude-code-releases/latest"
+CLAUDE_MAX_UPSTREAM_LAG=999
+
 ok()  { print -r -- "  ok    $1"; PASS=$((PASS + 1)); }
 bad() { print -r -- "  FAIL  $1 — $2"; FAIL=$((FAIL + 1)); }
 
@@ -141,6 +151,132 @@ if [[ "$default_drift" == "7" ]]; then
 else
   bad "default bound" "expected 7, script says '${default_drift:-<unset>}'"
 fi
+
+# --- the upstream comparison ----------------------------------------------
+#
+# Everything above is the fleet against ITSELF, which is why the estate could be
+# seven releases behind on 2026-08-24 with a green report: eight hosts at
+# 2.1.234, spread 0, "aligned". Relative agreement is not currency.
+
+# --- 3h. a lag inside the bound is reported, not failed -------------------
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+STUB_UPSTREAM=2.1.241
+CLAUDE_MAX_UPSTREAM_LAG=10
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc == 0 )) && [[ "$out" == *"7 behind upstream 2.1.241"* ]]; then
+  ok "a lag inside the bound names the release without failing ($out)"
+else
+  bad "upstream lag inside the bound" "rc=$rc out=$out"
+fi
+
+# --- 3i. an ALIGNED fleet that stopped updating FAILS ---------------------
+# The exact 2026-08-24 state, one bound further on. Alignment must no longer be
+# able to mask staleness -- the old check returned 0 here and said "aligned".
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+STUB_UPSTREAM=2.1.250
+CLAUDE_MAX_UPSTREAM_LAG=10
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"stopped updating"* && "$out" == *aligned* ]]; then
+  ok "an aligned fleet 16 releases behind fails and says so ($out)"
+else
+  bad "aligned but stale" "rc=$rc out=$out"
+fi
+
+# --- 3j. the anchor is the OLDEST host, not the newest --------------------
+# One hand-updated host must not speak for the fleet: .22 was at 2.1.238 on
+# 2026-08-24 while seven hosts sat at 2.1.234, and anchoring on the newest would
+# have reported the estate three releases behind instead of seven.
+STUB_VER=( a 2.1.234  b 2.1.241 )
+CLAUDE_HOSTS=(a b)
+STUB_UPSTREAM=2.1.241
+CLAUDE_MAX_DRIFT=7
+CLAUDE_MAX_UPSTREAM_LAG=3
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"oldest 2.1.234 is 7 releases behind"* ]]; then
+  ok "a current newest host does not hide a stale oldest one ($out)"
+else
+  bad "anchored on oldest" "rc=$rc out=$out"
+fi
+CLAUDE_MAX_DRIFT=25
+
+# --- 3k. an unreadable manifest FAILS -------------------------------------
+# house/verification.md §3: a fetch that produced no answer is a failed check,
+# never a passing one. Reading it as "current" is the whole bug class.
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+claude_upstream_latest() { print -r -- "" }
+CLAUDE_MAX_UPSTREAM_LAG=10
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"cannot read the release manifest"* ]]; then
+  ok "an unreachable manifest fails rather than reading as current ($out)"
+else
+  bad "unreadable manifest" "rc=$rc out=$out"
+fi
+
+# --- 3l. a manifest that is not a version FAILS ---------------------------
+# The endpoint is a plain-text file; an HTML error page or a redirect body would
+# otherwise be subtracted as if it were a number.
+claude_upstream_latest() { print -r -- "<!DOCTYPE html><html>" }
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *unparseable*upstream* ]]; then
+  ok "an unparseable manifest fails ($out)"
+else
+  bad "unparseable manifest" "rc=$rc out=$out"
+fi
+claude_upstream_latest() { print -r -- "$STUB_UPSTREAM" }
+
+# --- 3m. a fleet AHEAD of the manifest passes -----------------------------
+# Channels roll back: npm's stable tag pointed at 2.1.231 on 2026-08-24 while
+# the fleet ran 2.1.234. Ahead is not a fault, and must not be a negative lag
+# dressed up as currency.
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+STUB_UPSTREAM=2.1.231
+CLAUDE_MAX_UPSTREAM_LAG=10
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc == 0 )) && [[ "$out" == *"current with upstream"* ]]; then
+  ok "a fleet ahead of a rolled-back manifest passes ($out)"
+else
+  bad "fleet ahead of upstream" "rc=$rc out=$out"
+fi
+
+# --- 3n. a whole MINOR behind fails, without subtracting patches ----------
+STUB_VER=( a 2.1.234  b 2.1.234 )
+CLAUDE_HOSTS=(a b)
+STUB_UPSTREAM=2.2.1
+CLAUDE_MAX_UPSTREAM_LAG=10
+out=$(check_claude_versions 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"whole minor behind"* ]]; then
+  ok "a fleet a minor behind fails rather than reading as 233 ahead ($out)"
+else
+  bad "minor behind upstream" "rc=$rc out=$out"
+fi
+
+# --- 3o. the DEFAULT upstream bound is 10, pinned ------------------------
+# Same contract as 3g: this number is what makes the weekly updater's silence
+# audible, so an edit to it must break a test rather than a Monday.
+default_lag=$(sed -n 's/^CLAUDE_MAX_UPSTREAM_LAG="\${WATCHDOG_CLAUDE_MAX_UPSTREAM_LAG:-\([0-9]*\)}"/\1/p' "$WATCHDOG")
+if [[ "$default_lag" == "10" ]]; then
+  ok "the default upstream bound is 10, roughly nine days at the measured cadence"
+else
+  bad "default upstream bound" "expected 10, script says '${default_lag:-<unset>}'"
+fi
+
+# --- 3p. the reference is the channel `claude update` actually follows ----
+# npm and the CLI disagree: npm's `stable` said 2.1.231 while `latest` said
+# 2.1.241 on 2026-08-24. The fleet sets no autoUpdatesChannel and the binary's
+# default is `latest`, so pointing this at `stable` would report a current fleet
+# as ahead of upstream for ever.
+release_url=$(sed -n 's/^CLAUDE_RELEASE_URL="\${WATCHDOG_CLAUDE_RELEASE_URL:-\(.*\)}"/\1/p' "$WATCHDOG")
+if [[ "$release_url" == */claude-code-releases/latest ]]; then
+  ok "the upstream reference is the latest channel ($release_url)"
+else
+  bad "release channel" "expected .../claude-code-releases/latest, script says '${release_url:-<unset>}'"
+fi
+STUB_UPSTREAM=2.1.241
+CLAUDE_MAX_UPSTREAM_LAG=999
 
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)   # back to live for test 4
 

@@ -56,16 +56,16 @@ ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
-ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~37 checks across 4 hosts
+ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 8 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 11 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the eight suites
-that need no fleet — 90 checks. A suite belongs in `check` when it can build its own fixture;
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the eleven suites
+that need no fleet — 115 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 

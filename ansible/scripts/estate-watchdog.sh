@@ -60,7 +60,12 @@ PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-t
 # neither of which launchd hands this agent, and a watchdog that cannot run is
 # worse than one that needs an edit when the fleet changes.
 typeset -a CLAUDE_HOSTS
-CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.22 192.0.2.24 192.0.2.25 192.0.2.29 192.0.2.30 192.0.2.20 192.0.2.21 192.0.2.28})
+#
+# The cost of hardcoding is that this list can fall behind the tag it mirrors,
+# and it had: .23 (vm-423) joined claude_vms and was checked by nobody here
+# until 2026-08-24, while `claude-update.yml` had been updating it all along.
+# Compare against `ansible-inventory --graph claude_vms` when the fleet changes.
+CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.20 192.0.2.21 192.0.2.22 192.0.2.23 192.0.2.24 192.0.2.25 192.0.2.28 192.0.2.29 192.0.2.30})
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
 # PRIMARY for both since 2026-08-14, not a fallback. $2 is roughly days of
@@ -91,6 +96,32 @@ TRADEFLOW_STATE="${WATCHDOG_TRADEFLOW_STATE:-$HOME/.tradeflow-bars-state}"
 # Monday agent are what make the tighter bound honest. Loosen this if the weekly
 # job goes away, or it goes red in a window nothing is going to close.
 CLAUDE_MAX_DRIFT="${WATCHDOG_CLAUDE_MAX_DRIFT:-7}"
+
+# The release `claude update` would install, read from the manifest the CLI
+# itself reads. Not npm: the two disagree. On 2026-08-24 npm's `stable` tag said
+# 2.1.231 while `latest` said 2.1.241, and the fleet sets no autoUpdatesChannel,
+# whose default inside the 2.1.234 binary is `latest` -- so `stable` would have
+# been a permanently wrong reference that reads the fleet as AHEAD of upstream.
+CLAUDE_RELEASE_URL="${WATCHDOG_CLAUDE_RELEASE_URL:-https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest}"
+
+# How far behind that release the fleet may sit before it is a FAILURE.
+#
+# This is the half of the check that CLAUDE_MAX_DRIFT cannot see. Drift compares
+# hosts to EACH OTHER, so a fleet that stops updating together stays at spread 0
+# and reports "aligned" for ever on a version that is months old. That is not
+# hypothetical: on 2026-08-24 the weekly updater's first real launchd firing died
+# on PATH, every host stayed at 2.1.234, upstream was at 2.1.241 -- and the
+# watchdog said aligned. claude-update.sh's header claimed drift would catch a
+# stalled updater; it cannot, and this is what does.
+#
+# 10 releases. Measured cadence is 0.8-1.2 a day (2.1.220 -> 2.1.234 in 18 days;
+# 2.1.234 -> 2.1.241 in 6), so a normal week peaks near 7 behind on the Sunday
+# before Monday's run, and 10 leaves headroom over that without letting two
+# missed Mondays pass unremarked. This is the pair CLAUDE.md demands for every
+# scheduled job -- the agent's exit code says a run FAILED, this says it stopped
+# happening -- and it needs no status file because the fleet's own version is
+# the record.
+CLAUDE_MAX_UPSTREAM_LAG="${WATCHDOG_CLAUDE_MAX_UPSTREAM_LAG:-10}"
 VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # Machines whose ~/.claude may hold standard work GitHub has not got. NOT "the
 # canonical machine" — GitHub is canonical, and this is the list of places a
@@ -572,6 +603,12 @@ check_fleet_verify() {
   esac
 }
 
+# A FUNCTION, not a curl inline, for the same reason SSH is an array: tests
+# override it and drive every upstream branch offline.
+claude_upstream_latest() {
+  curl -sf --max-time 15 "$CLAUDE_RELEASE_URL" 2>/dev/null | head -1 | tr -d '[:space:]'
+}
+
 check_claude_versions() {
   local host out ver
   local -a missing unreachable
@@ -606,15 +643,6 @@ check_claude_versions() {
     echo "unreachable: ${(j:, :)unreachable}${summary:+ (fleet: $summary)}"
     return 1
   fi
-  # One version is alignment. More than one is drift, which is tolerated up to
-  # CLAUDE_MAX_DRIFT and a failure beyond it — the asymmetry the original check
-  # lacked, which let a 14-release spread sit reported-but-ignored until a human
-  # read the version strings on 2026-08-18.
-  if (( ${#parts[@]} == 1 )); then
-    echo "aligned: $summary"
-    return 0
-  fi
-
   local -a sorted
   sorted=(${(k)seen})
   local newest oldest
@@ -633,20 +661,74 @@ check_claude_versions() {
     return 1
   fi
 
-  # Patch numbers reset on a minor bump, so 2.2.1 is not "233 behind" 2.1.234.
-  # Comparing across minors would read a NEWER host as catastrophically stale.
-  if [[ "$nmaj.$nmin" != "$omaj.$omin" ]]; then
-    echo "drift beyond the bound: $summary — $oldest is a different minor from $newest"
+  # --- how the fleet compares to ITSELF --------------------------------------
+  #
+  # One version is alignment. More than one is drift, which is tolerated up to
+  # CLAUDE_MAX_DRIFT and a failure beyond it — the asymmetry the original check
+  # lacked, which let a 14-release spread sit reported-but-ignored until a human
+  # read the version strings on 2026-08-18.
+  local spread_note
+  if (( ${#parts[@]} == 1 )); then
+    spread_note="aligned: $summary"
+  else
+    # Patch numbers reset on a minor bump, so 2.2.1 is not "233 behind" 2.1.234.
+    # Comparing across minors would read a NEWER host as catastrophically stale.
+    if [[ "$nmaj.$nmin" != "$omaj.$omin" ]]; then
+      echo "drift beyond the bound: $summary — $oldest is a different minor from $newest"
+      return 1
+    fi
+
+    local lag=$(( npat - opat ))
+    if (( lag > CLAUDE_MAX_DRIFT )); then
+      echo "drift beyond the bound: $summary — oldest is $lag releases behind $newest (max $CLAUDE_MAX_DRIFT)"
+      return 1
+    fi
+    spread_note="drift: $summary (oldest $lag behind $newest, bound $CLAUDE_MAX_DRIFT)"
+  fi
+
+  # --- how the fleet compares to the RELEASE ---------------------------------
+  #
+  # Everything above is relative. A fleet that stops updating together satisfies
+  # all of it — spread 0, "aligned" — while falling arbitrarily far behind, and
+  # that is the state the estate was actually in on 2026-08-24. Anchored on the
+  # OLDEST host, because the question this answers is "are our VMs current", and
+  # one hand-updated host must not speak for the seven that are not.
+  local upstream umaj umin upat
+  upstream=$(claude_upstream_latest)
+  if [[ -z "$upstream" ]]; then
+    echo "cannot read the release manifest, so 'current' is unproven — $CLAUDE_RELEASE_URL ($spread_note)"
+    return 1
+  fi
+  IFS=. read -r umaj umin upat <<< "$upstream"
+  if [[ "$umaj$umin$upat" != <-> ]]; then
+    echo "unparseable upstream version '${upstream:0:40}' ($spread_note)"
     return 1
   fi
 
-  local lag=$(( npat - opat ))
-  if (( lag > CLAUDE_MAX_DRIFT )); then
-    echo "drift beyond the bound: $summary — oldest is $lag releases behind $newest (max $CLAUDE_MAX_DRIFT)"
-    return 1
+  local upstream_note
+  if [[ "$umaj.$umin" != "$omaj.$omin" ]]; then
+    # Across a minor the patch numbers are not comparable. Behind by a whole
+    # minor is stale by definition; ahead of the manifest is what a rolled-back
+    # channel looks like, and is not a fault.
+    if (( umaj > omaj || (umaj == omaj && umin > omin) )); then
+      echo "the fleet is a whole minor behind: oldest $oldest, upstream $upstream ($spread_note)"
+      return 1
+    fi
+    upstream_note="ahead of upstream $upstream"
+  else
+    local behind=$(( upat - opat ))
+    if (( behind > CLAUDE_MAX_UPSTREAM_LAG )); then
+      echo "the fleet has stopped updating: oldest $oldest is $behind releases behind upstream $upstream (max $CLAUDE_MAX_UPSTREAM_LAG) — $spread_note"
+      return 1
+    fi
+    if (( behind <= 0 )); then
+      upstream_note="current with upstream $upstream"
+    else
+      upstream_note="$behind behind upstream $upstream (bound $CLAUDE_MAX_UPSTREAM_LAG)"
+    fi
   fi
 
-  echo "drift: $summary (oldest $lag behind $newest, bound $CLAUDE_MAX_DRIFT)"
+  echo "$spread_note — $upstream_note"
   return 0
 }
 
@@ -656,8 +738,12 @@ run_checks() {
   print -r -- "## bb — scheduled agents"
   # estate-watchdog watches itself: its exit code now means "ran", so a non-zero
   # here is a genuine malfunction rather than a finding it reported.
+  # claude-update was missing from this list until 2026-08-24, when its first
+  # launchd firing failed and nothing said so. tests/agent-coverage-tests.sh now
+  # fails if a plist in scripts/ has no entry here, so the next scheduled job
+  # cannot be added unwatched.
   for a in claude-insights aios-briefing aios-status-endpoint vm-update \
-           aios-backup-pull estate-watchdog vm-verify; do
+           aios-backup-pull estate-watchdog vm-verify claude-update; do
     check "$a" check_agent "$a"
   done
 

@@ -121,6 +121,29 @@ else
   bad "missing dir" "rc=$rc"
 fi
 
+# --- 8. launchd's PATH still resolves ansible ------------------------------
+# The wrapper's own header says launchd hands a job
+# PATH=/usr/bin:/bin:/usr/sbin:/sbin and that /opt/homebrew/bin is therefore
+# not on it -- and then it called `ansible-inventory` bare anyway. The first
+# genuine launchd firing, 2026-08-24 04:30, died on "command not found" having
+# updated nothing, and the fleet sat 7 releases behind for a week.
+#
+# The stub records the PATH it was INVOKED with, so this asserts the wrapper
+# augmented it rather than asserting the augmentation line exists in the source.
+{ print -r -- '#!/bin/sh'
+  print -r -- "printf '%s' \"\$PATH\" > $TMP/inv-path"
+  print -r -- 'echo "@claude_vms:"'
+  for i in $(seq 1 8); do print -r -- "echo '  |--vm-42$i'"; done
+} > "$BIN/ansible-inventory"; chmod +x "$BIN/ansible-inventory"
+stub_playbook 0 "$CLEAN"
+rm -f "$TMP/inv-path"
+PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin" "$WRAPPER" >/dev/null 2>&1
+if [[ -s "$TMP/inv-path" ]] && grep -q "/opt/homebrew/bin" "$TMP/inv-path"; then
+  ok "under launchd's PATH the wrapper still finds ansible in /opt/homebrew/bin"
+else
+  bad "launchd PATH" "ansible-inventory saw PATH=$(cat "$TMP/inv-path" 2>/dev/null || print -r -- '<never ran>')"
+fi
+
 print -r -- ""
 print -r -- "$PASS passed, $FAIL failed"
 (( FAIL == 0 ))

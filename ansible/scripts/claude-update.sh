@@ -13,11 +13,14 @@
 # 14-release spread across the fleet on 2026-08-18 is what prompted this. This
 # touches only the tool, so it needs no serial:1 and no reboot window.
 #
-# Why no status file, unlike vm-verify.sh: this job's liveness is already
-# asserted by its outcome. estate-watchdog.sh fails when the oldest host is more
-# than CLAUDE_MAX_DRIFT releases behind the newest, so an updater that stops
-# firing shows up as drift within a week or two. A second mechanism watching the
-# first would be a check with nothing of its own to say.
+# Why no status file, unlike vm-verify.sh: the fleet's own version is the record.
+# But the original form of that argument was wrong and cost a week -- it said the
+# CLAUDE_MAX_DRIFT bound would expose a stalled updater, and drift compares hosts
+# to EACH OTHER, so a fleet that stops updating together sits at spread 0 and
+# reads as aligned on a version of any age. What actually watches this job:
+# estate-watchdog.sh now has `claude-update` in its agent loop (a run that
+# FAILED), and CLAUDE_MAX_UPSTREAM_LAG compares the oldest host to the release
+# `claude update` would install (runs that stopped happening).
 #
 #   Install:   launchctl load -w ~/Library/LaunchAgents/no.justresults.claude-update.plist
 #   Run now:   launchctl start no.justresults.claude-update
@@ -28,6 +31,20 @@ set -uo pipefail
 
 ANSIBLE_DIR="${CLAUDE_UPDATE_ANSIBLE_DIR:-$HOME/projects/claude-vm-standard/ansible}"
 LOG="${CLAUDE_UPDATE_LOG:-$HOME/Library/Logs/claude-update.log}"
+
+# The header above says launchd hands a job PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# and that ansible in /opt/homebrew/bin is therefore not found -- and then this
+# script called `ansible-inventory` bare anyway. Documented, not implemented:
+# the 2026-08-24 04:30 firing, the first that was launchd's rather than a
+# terminal's, died on "command not found" having updated nothing, and no check
+# said so for a week. Same two lines as vm-verify.sh and monthly-update.sh.
+#
+# Appended, not prepended: prepending puts /opt/homebrew/bin's python3 ahead of
+# the one `#!/usr/bin/env python3` resolves to, and inventory/proxmox_tag.py is
+# the thing that breaks. It also keeps a stub dir first, which is how
+# tests/claude-update-tests.sh drives this offline.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH
 
 # Ansible counts "no hosts matched" as SUCCESS, so an expired Proxmox token
 # yields a clean PLAY RECAP and exit 0 having updated nothing. Eight guests carry

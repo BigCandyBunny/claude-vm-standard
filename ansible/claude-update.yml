@@ -8,8 +8,14 @@
 #
 # The bound it exists to hold is asserted elsewhere: estate-watchdog.sh fails
 # when the oldest host is more than CLAUDE_MAX_DRIFT releases behind the newest.
-# That is also what notices if THIS job stops firing -- a stalled updater shows
-# up as drift within a week or two, so it needs no separate liveness check.
+#
+# That bound does NOT notice if this job stops firing, though it was claimed to
+# until 2026-08-24. Drift compares hosts to each other, and a fleet that stops
+# updating together holds spread 0 and reads as aligned at any age -- which is
+# what the report said the morning the launchd firing died on PATH. Two other
+# checks cover it now: `claude-update` is in the watchdog's agent loop, and
+# CLAUDE_MAX_UPSTREAM_LAG compares the oldest host to the release the CLI itself
+# would install.
 #
 # Run by hand:  ansible-playbook claude-update.yml
 # One host:     ansible-playbook claude-update.yml --limit vm-420
