@@ -67,18 +67,28 @@ else
   ok "a label that is not in the list does not match (the check can fail)"
 fi
 
-# --- 3. each watched label that HAS a plist points at a program that exists -
+# --- 3. each plist points at a program that exists IN THIS CHECKOUT ---------
 # A registered agent whose program was archived is the 2026-08-09 case: launchd
 # reports it fine and it never runs. check_agent asserts this at runtime; here
 # the same assertion is made against the repo, where it is cheap.
+#
+# Judged relative to this checkout, never as the absolute path the plist carries.
+# The first version tested `[[ -e $prog ]]` against /Users/leifnaess/..., which
+# exists on bb and on no runner: green on the control node, red in CI, and
+# asserting the machine rather than the repo. Both halves are kept, because a
+# plist pointing outside ansible/scripts is the archived-path bug even when the
+# file it names happens to exist.
 typeset -a broken
 for p in "${plists[@]}"; do
   prog=$(sed -n 's|.*<string>\(/[^<]*\.sh\)</string>.*|\1|p' "$p" | head -1)
   [[ -n "$prog" ]] || { broken+=("${p:t} declares no program"); continue; }
-  [[ -e "$prog" ]] || broken+=("${p:t} -> $prog is missing")
+  [[ "$prog" == */ansible/scripts/*.sh ]] ||
+    broken+=("${p:t} -> $prog is not under ansible/scripts")
+  [[ -e "$SCRIPTS/${prog:t}" ]] ||
+    broken+=("${p:t} -> ${prog:t} is not in this checkout")
 done
 if (( ${#broken[@]} == 0 )); then
-  ok "every plist points at a program that exists"
+  ok "every plist names a script that is in ansible/scripts here"
 else
   bad "plist program" "${(j:; :)broken}"
 fi
