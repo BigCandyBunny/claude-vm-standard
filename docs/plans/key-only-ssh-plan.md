@@ -1,6 +1,6 @@
 # Key-only SSH across the Linux fleet
 
-**Status: phase 1 DONE 2026-08-24. Phases 2-4 need approval.**
+**Status: phases 1-2 DONE 2026-08-24. Phases 3-4 need approval.**
 Written 2026-08-24. Scope: the nine `linux_vms` guests. `.27` (VM 327, Windows Server 2025) is
 excluded and needs no exclusion rule — it carries no Proxmox tag, so it is in no Ansible group.
 
@@ -125,6 +125,36 @@ ssh leif@192.0.2.25 'sudo cp /etc/ssh/sshd_config /etc/ssh/sshd_config.bak-2026-
 because `60-cloudimg-settings.conf` starts being read. That flip is also phase 3 arriving early on
 that host — do phase 1 first.
 **Rollback:** `sudo cp /etc/ssh/sshd_config.bak-2026-08-24 /etc/ssh/sshd_config && sudo systemctl reload ssh`.
+
+### Phase 2 — RESULT, 2026-08-24
+
+The only drop-in on `.25` was read first, before enabling the include: 26 bytes,
+`PasswordAuthentication no`, nothing else. Then `Include /etc/ssh/sshd_config.d` became
+`Include /etc/ssh/sshd_config.d/*.conf`, `sshd -t` passed, `systemctl reload ssh`, service active,
+and a fresh key login from bb answered `OK ai`. `.25`'s effective `passwordauthentication` went
+**yes → no** without any drop-in being written — the file had been sitting there unread since
+Oct 2024.
+
+Backup: `/etc/ssh/sshd_config.bak-2026-08-24` (2933 bytes).
+**Rollback:** `sudo cp /etc/ssh/sshd_config.bak-2026-08-24 /etc/ssh/sshd_config && sudo systemctl reload ssh`.
+
+**`.25` is not key-only yet, and that is the point of phase 3.** Asking each host what it *offers*
+(`ssh -o PreferredAuthentications=none`, which attempts nothing) is the measurement that matters,
+because it is the server's own answer rather than a reading of its config:
+
+| Offers | Hosts |
+| --- | --- |
+| `publickey` | **`.23` `.24`** |
+| `publickey,password` | `.20` `.21` `.28` `.29` `.30` |
+| `publickey,keyboard-interactive` | `.22` `.25` |
+
+`.25` moved from the second row to the third: `PasswordAuthentication no` closed the password method
+and left PAM's keyboard-interactive one open, which is the trap this plan named at the top and the
+reason phase 3 sets both keys. `.22` has been in that state all along — and note its `UsePAM no`
+does not stop the method being *offered*; whether a password can actually complete there is
+untested.
+
+Target for phase 3 is the first row: `publickey`, and nothing else, on all nine.
 
 ### Phase 3 — key-only, one host at a time
 
