@@ -55,6 +55,13 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
   already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
+  It wires five `guard.py` modes: `tdd` on edits, `spec` / `review` / `interactive` / `ci` on Bash,
+  and `context` on the prompt. **`ci` joined that list on 2026-08-24**, and its absence is worth
+  recording: `ci_block` had been implemented since 2026-08-16 and wired by hand on `bb` and `.22`
+  only, so on seven hosts the gate a repo declared in its own `guard.toml` had never run once. The
+  merge is recursive but not additive **within** a key — `hooks` is replaced wholesale — so the
+  hand-wired copy on `.22` was removed by the very deploy that would have carried it, had it been
+  in the standard. Anything wired on one machine is wired nowhere until it is in this file.
 - The `pyright-lsp@claude-plugins-official` plugin, and a PATH line in
   `.profile`/`.zprofile`/`.bashrc` so `~/.local/bin` + `~/.npm-global/bin` resolve in
   whatever shell Claude Code spawns. **`.zshrc` is not in that list** — `provision-shell.yml`
