@@ -238,8 +238,22 @@ check() {
 # The stored key is the normalised STRING, not a hash of it. shasum on macOS and
 # sha1sum on Linux are a portability split for no gain, and a state file you can
 # read with cat is one you can debug at 07:00 on a phone.
+#
+# It is also flattened to ONE LINE, because plenty of evidence is not: a failing
+# `git fetch` prints four lines and a blank one. The state file is one
+# tab-separated record per finding, so a key holding a newline writes a record
+# that reads back truncated at its first line, never matches the full key again,
+# and reports NEW every morning for ever — the exact bug this function exists to
+# prevent, in the one case the first version did not test. Found live on
+# 2026-08-25, one run after that version landed.
+#
+# COLLAPSED, never truncated: the lines after the first are where a failure
+# actually says what went wrong, and two faults sharing an opening line must
+# stay two findings. Tabs go with the newlines, since a tab would split fields.
 finding_key() {
-  print -r -- "$1" | sed -E 's/\(([0-9]+)([hd]) ago\)/(N\2 ago)/g'
+  print -r -- "$1" \
+    | sed -E 's/\(([0-9]+)([hd]) ago\)/(N\2 ago)/g' \
+    | tr '\n\r\t' '   ' | tr -s ' ' | sed -E 's/^ +//; s/ +$//'
 }
 
 # load_findings — fill FIRST_SEEN from the previous run's file.
@@ -367,7 +381,11 @@ render_finding() {
     [[ "$since" == <->-<-> ]] || since="?"
     print -r -- "• $label — REPEAT since $since (${age_d}d)"
   fi
-  print -r -- "    ${entry#* — }"
+  # Every line indented under the bullet, blank ones dropped. Evidence is often
+  # several lines (a failed `git fetch` is four and a blank), and unindented
+  # continuation reads as a separate finding on a phone while a blank line
+  # splits the message outright.
+  print -r -- "${entry#* — }" | sed '/^[[:space:]]*$/d; s/^/    /'
 
   # The owning agent: a check_agent label IS one, and REMEDY names the rest.
   local agent="${REMEDY[$label]:-}"

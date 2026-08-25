@@ -128,6 +128,34 @@ F="weekly fleet verify — last run FAILED — verify exited 4; failed: vm-222 (
   && ok "evidence with no age suffix is left alone" \
   || bad "finding_key" "rewrote a string it should have passed through"
 
+# MULTI-LINE evidence. Plenty of checks produce it — `git fetch` failing prints
+# four lines and a blank one — and the state file is ONE TAB-SEPARATED LINE per
+# finding. A key holding a newline writes a record that reads back truncated at
+# the first line, never matches the full key again, and so reports NEW every
+# morning for ever: the precise bug this file exists to prevent, surviving in
+# the case nobody tested. Found live on 2026-08-25, one run after the fix landed.
+G=$'golden checkout in sync — Connection to github.com closed by remote host.\nfatal: Could not read from remote repository.\n\ncannot reach origin'
+key=$(finding_key "$G")
+[[ "$key" != *$'\n'* ]] \
+  && ok "a key is a single line whatever the evidence looked like" \
+  || bad "finding_key" "a newline survived into the key"
+
+[[ "$key" != *$'\t'* ]] \
+  && ok "a key carries no tab, so it cannot split the state file's fields" \
+  || bad "finding_key" "a tab survived into the key"
+
+# Collapsed, not truncated. The lines after the first are where a fetch failure
+# actually says what went wrong, and two different faults whose first line
+# matches must not become one finding.
+[[ "$key" == *"cannot reach origin"* ]] \
+  && ok "the later lines are kept, not dropped" \
+  || bad "finding_key" "collapsed by truncating: $key"
+
+H=$'golden checkout in sync — Connection to github.com closed by remote host.\nfatal: some other reason entirely'
+[[ "$(finding_key "$H")" != "$key" ]] \
+  && ok "two faults sharing a first line stay distinct" \
+  || bad "finding_key" "truncation merged two different faults"
+
 # --- next_fire -------------------------------------------------------------
 print -r -- ""
 print -r -- "## next_fire"
@@ -219,6 +247,40 @@ out=$(render_finding "claude-update — last exit code 2" "$NOW" "$NOW")
 [[ "$out" == *"no.justresults.claude-update"* ]] \
   && ok "an agent label resolves itself, with no REMEDY entry" \
   || bad "render_finding" "did not derive the agent from the label: $out"
+
+# Multi-line evidence must not break the bullet list either: an unindented
+# continuation line reads as a new finding on a phone, and a blank one splits
+# the message. Same fault as above, seen from the report's side.
+out=$(render_finding "$G" "$NOW" "$NOW")
+[[ "$(print -r -- "$out" | grep -c '^    ')" -ge 3 ]] \
+  && ok "every evidence line is indented under its bullet" \
+  || bad "render_finding" "continuation lines are not indented: $out"
+
+[[ "$(print -r -- "$out" | grep -c '^$')" -eq 0 ]] \
+  && ok "no blank line splits the finding" \
+  || bad "render_finding" "a blank line survived into the bullet"
+
+[[ "$(print -r -- "$out" | grep -c '^• ')" -eq 1 ]] \
+  && ok "a multi-line finding is still exactly one bullet" \
+  || bad "render_finding" "multi-line evidence produced more than one bullet"
+
+# And it must survive the state file, which is the half that decides whether it
+# says NEW tomorrow.
+FINDINGS="$TMP/multiline-findings"
+typeset -a FAILURES; FAILURES=("$G")
+typeset -A FIRST_SEEN
+D1=$(epoch '2026-08-24 06:40')
+save_findings "$D1"
+[[ "$(wc -l <"$FINDINGS" | tr -d ' ')" == 1 ]] \
+  && ok "a multi-line finding writes exactly one state-file record" \
+  || bad "save_findings" "wrote $(wc -l <"$FINDINGS" | tr -d ' ') lines for one finding"
+
+load_findings
+[[ "${FIRST_SEEN[$(finding_key "$G")]:-}" == "$D1" ]] \
+  && ok "a multi-line finding reads back as the same finding tomorrow" \
+  || bad "state round trip" "multi-line finding lost its date — it would read NEW for ever"
+
+FINDINGS="$TMP/findings"
 
 # A live check has no job to wait for and must not be given a fabricated one.
 out=$(render_finding "aios /health — connection refused" "$NOW" "$NOW")

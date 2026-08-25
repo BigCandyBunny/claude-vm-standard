@@ -161,7 +161,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 154 checks in all:
+playbook, then the suites that need no fleet — 163 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -494,7 +494,7 @@ ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 17 tests; the weekly verify, both halves
-ansible/tests/watchdog-findings-tests.sh      # 31 tests; NEW vs REPEAT, and when a repeat can clear
+ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh         # 13 tests; unpushed standard work, and the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
 ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
@@ -529,6 +529,16 @@ The header has always reasoned about the false-*green* half of this — launchd 
   (`1 memory note(s) uncommitted (machine-written)`) and visible on every problem day and on the
   Monday heartbeat, so nothing sits unseen for more than a week — they simply stop raising an alarm
   about work no human did.
+
+**The fix's own first bug, found one run later.** Plenty of evidence is not a single line — a failed
+`git fetch` prints four and a blank — and the state file is one tab-separated record per finding. So
+a key holding a newline wrote a record that read back truncated at its first line, never matched the
+full key again, and would have reported `NEW` every morning for ever: the precise failure the file
+exists to prevent, surviving in the case the first version did not test. `finding_key` now collapses
+whitespace (**collapses, never truncates** — the later lines are where a failure says what went
+wrong, and two faults sharing an opening line must stay two findings), and `render_finding` indents
+every evidence line under its bullet and drops blank ones, so a multi-line finding cannot read as
+several on a phone.
 
 The rule that generalises, and the reason the fix was worth more than the three patches:
 **a fix is not done until the job that found it has run again.** Verified the same day — vm-222's
