@@ -59,14 +59,14 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 11 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 12 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the eleven suites
-that need no fleet — 115 checks. A suite belongs in `check` when it can build its own fixture;
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the twelve suites
+that need no fleet — 154 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -91,8 +91,9 @@ ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixtu
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
-ansible/tests/vm-verify-tests.sh                       # 12 tests; the weekly verify wrapper + the watchdog's reader
-ansible/tests/authoring-host-tests.sh                  # 9 tests; unpushed standard work, and the one machine list
+ansible/tests/vm-verify-tests.sh                       # 17 tests; the weekly verify wrapper + the watchdog's reader
+ansible/tests/watchdog-findings-tests.sh               # 31 tests; NEW vs REPEAT, and when a repeat can clear
+ansible/tests/authoring-host-tests.sh                  # 13 tests; unpushed standard work, and the one machine list
 ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
@@ -124,6 +125,27 @@ mtime and rsync would otherwise report a change over nothing.
   morning. That is why the weekly verify writes `~/.vm-verify-status` and the watchdog judges its
   **mtime** before its contents. Any future scheduled job needs the same pair, not just an agent
   check.
+- **A record of a past run is not a live observation, and the report must not confuse them.** The
+  mirror of the rule above: a weekly job's recorded FAIL cannot change until it fires again, so an
+  unqualified daily alarm about it is the watchdog restating its own history — six mornings of
+  identical red for one fault already fixed. Every new check therefore declares four things:
+
+  1. **Its oracle.** A live observation, or a record written by a job of period P. A record may be a
+     top-line PROBLEM once; thereafter it is a labelled repeat, and it must carry **when its owning
+     job next fires** and the command to fire it now. A finding you can neither act on nor date is
+     noise, and noise is how a watchdog earns the right to be ignored.
+  2. **Who writes the state it watches** — a human, or a machine. Machine-written state is a note,
+     never a top-line FAIL, unless a machine also closes the loop. `~/.claude/projects/*/memory/*.md`
+     is written by Claude Code itself and made this check red on 2026-08-25 over work nobody did.
+  3. **One fact, one finding.** Two records of the same run are one verdict and one corroboration —
+     see `AGENT_STATUS_READER`. Never two problems that one fix clears.
+  4. **The watchdog never reads as a verdict any state it writes.** Baselines it writes and only
+     compares against (`.tradeflow-bars-state`, `.estate-watchdog-findings`) are fine; the
+     deliberate `exit 0` on findings is what lets it watch itself, and stays.
+
+  And the operational half, which no code can enforce: **a fix is not done until the job that found
+  it has run again.** `launchctl kickstart -k gui/$(id -u)/no.justresults.<agent>` is the closing
+  step, and the report now prints it next to the finding.
 - **Hook input is JSON on stdin.** There is no `$CLAUDE_TOOL_*` environment variable. The
   `PostToolUse` autoformat read a nonexistent env var until 2026-07-31 and was a no-op the whole
   time. Verify any new hook against a live payload rather than assuming it fired.

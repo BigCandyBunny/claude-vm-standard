@@ -239,6 +239,73 @@ else
   bad "rc=0 with a bad recap" "rc=$rc status=$st"
 fi
 
+# --- 13. one run must not become two findings -----------------------------
+#
+# vm-verify leaves two records of the same firing: launchd's exit code and
+# ~/.vm-verify-status. Reading both as verdicts is how the 2026-08-25 report
+# said "3 PROBLEM(S)" when vm-222's guard.py drift and a memory note were all
+# that was wrong — the fault was counted once as `vm-verify — last exit code 2`
+# and once as `weekly fleet verify — last run FAILED`.
+#
+# The file wins, because vm-verify.sh's record() writes it on EVERY path out
+# including the refusals, so it carries strictly more than the exit code. The
+# demotion is therefore specific to vm-verify and must not leak to an agent
+# whose exit code is the only record there is.
+print -r -- ""
+print -r -- "## one run, one finding"
+
+eval "$(sed -n '/^check_agent() {/,/^}/p' "$WATCHDOG")"
+typeset -f check_agent >/dev/null || {
+  print -r -- "could not extract check_agent from $WATCHDOG"; exit 1; }
+eval "$(sed -n '/^typeset -A AGENT_STATUS_READER$/,/^AGENT_STATUS_READER=(/p' "$WATCHDOG")"
+
+# A stub launchctl, because the real one answers about this machine and the
+# assertions are about what the function DOES with an answer.
+STUB="$TMP/bin"; mkdir -p "$STUB"
+# The program path must be one that genuinely EXISTS on both platforms, because
+# check_agent's second assertion is `[[ -e $prog ]]`. /bin/true is not that
+# path: macOS has only /usr/bin/true, so a fixture naming it fails the "program
+# missing" branch on the machine this actually runs on and passes on CI.
+cat >"$STUB/launchctl" <<'STUBEOF'
+#!/bin/sh
+printf '\tprogram = %s\n' "${STUB_PROG:?}"
+printf '\tlast exit code = %s\n' "${STUB_RC:-0}"
+STUBEOF
+chmod +x "$STUB/launchctl"
+PATH="$STUB:$PATH"
+export STUB_PROG="$WRAPPER" STUB_RC=0
+
+STUB_RC=2 out=$(check_agent vm-verify); rc=$?
+if (( rc == 0 )) && [[ "$out" == *"weekly fleet verify"* ]]; then
+  ok "vm-verify's exit code is corroboration, and names its carrier ($out)"
+else
+  bad "agent demotion" "rc=$rc out=$out"
+fi
+
+STUB_RC=2 out=$(check_agent claude-update); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"exit code 2"* ]]; then
+  ok "an agent with no status-file reader still fails on its exit code ($out)"
+else
+  bad "demotion leaked" "rc=$rc out=$out"
+fi
+
+# The demotion is about the VERDICT, not about looking. An agent whose program
+# was deleted is the 2026-08-09 case and stays a failure whatever else reads it.
+STUB_PROG=/no/such/program out=$(check_agent vm-verify); rc=$?
+if (( rc != 0 )) && [[ "$out" == *missing* ]]; then
+  ok "a demoted agent still fails when its program is gone ($out)"
+else
+  bad "agent demotion too broad" "rc=$rc out=$out"
+fi
+
+printf '#!/bin/sh\nexit 1\n' >"$STUB/launchctl"
+out=$(check_agent vm-verify); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"not loaded"* ]]; then
+  ok "a demoted agent still fails when it is not loaded ($out)"
+else
+  bad "agent demotion too broad" "rc=$rc out=$out"
+fi
+
 # --- 12. the two halves agree on the file ---------------------------------
 # The wrapper writes it and the watchdog reads it. One path, declared in two
 # scripts, is how a check quietly stops watching anything.

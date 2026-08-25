@@ -136,7 +136,57 @@ STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-bb-laptop,localhost}"
 # make this check red for ever, and house/enforcement.md is explicit that a
 # guard which cries wolf gets muted.
 STANDARD_EXEMPT="${WATCHDOG_STANDARD_EXEMPT:-settings.json}"
+# Paths under ~/.claude that a MACHINE writes, not a human. Claude Code's
+# auto-memory appends to projects/<slug>/memory/*.md during ordinary sessions,
+# so this tree goes dirty on its own — and on 2026-08-25 exactly one such file
+# (catalyze-pr-workflow.md) made "no unpushed standard on localhost" a top-line
+# PROBLEM about work nobody had done. A watchdog that reports its own estate's
+# robots is the purest form of crying wolf.
+#
+# The pathspec is the WHOLE robot bucket, not a sample: `git ls-files projects/`
+# is 81 files and every one of them is projects/*/memory/*.md, because
+# ~/.claude/.gitignore:89-97 admits nothing else from that tree. telemetry/ and
+# usage-data/ need no entry here — they are ignored outright.
+#
+# These paths stay VISIBLE as a note in the report body, which reaches Telegram
+# on every problem day and on the Monday heartbeat, so uncommitted memory is
+# unseen for at most a week. That is the deliberate bound; a harder one would be
+# a check of its own.
+STANDARD_ROBOT="${WATCHDOG_STANDARD_ROBOT:-projects/*/memory/*.md}"
 HEARTBEAT_DOW="${WATCHDOG_HEARTBEAT_DOW:-1}"   # 1 = Monday
+# Where the previous run's findings are remembered, so this one can say which of
+# them are NEW. Without it every morning restates the whole backlog in the same
+# voice it uses for a fire, and the reader stops being able to tell them apart.
+FINDINGS="${WATCHDOG_FINDINGS:-$HOME/.estate-watchdog-findings}"
+# The INSTALLED plists — what launchd actually runs. Not scripts/*.plist in this
+# repo, which is the copy; commit fff0c17 fixed a check that confused the two.
+AGENT_DIR="${WATCHDOG_AGENT_DIR:-$HOME/Library/LaunchAgents}"
+# Absolute, for the same reason as GH: launchd hands this agent
+# PATH=/usr/bin:/bin:/usr/sbin:/sbin. Stdlib only (plistlib), so it runs under
+# the system interpreter on bb and on the Linux CI runner alike — same
+# constraint, and the same reason, as inventory/proxmox_tag.py.
+PY="${WATCHDOG_PY:-/usr/bin/python3}"
+
+# Agents that also write a status file which a check of its own reads. For these
+# the FILE is the verdict and launchd's exit code is corroboration, because two
+# records of one run must not become two findings: on 2026-08-25 vm-222's
+# guard.py drift was reported once as `vm-verify — last exit code 2` and once as
+# `weekly fleet verify — last run FAILED`, and the headline said 3 problems when
+# there were 2.
+#
+# vm-verify only. Demoting an agent's exit code is safe ONLY where the status
+# file is written on every path out of the wrapper including its refusals —
+# vm-verify.sh's record() is (see its comment), and extending this map to
+# another agent needs that same proof, not an assumption.
+typeset -A AGENT_STATUS_READER
+AGENT_STATUS_READER=(vm-verify "weekly fleet verify")
+
+# Findings whose evidence is a RECORD written by a scheduled job, keyed to the
+# agent that owns the record. Such a finding cannot change until that agent
+# fires again, so the report owes the reader both the next firing and the way to
+# force one. check_agent's own labels ARE the agent names and need no entry.
+typeset -A REMEDY
+REMEDY=("weekly fleet verify" vm-verify)
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
 # the wrong reason. Caught on the first run, 2026-08-10.
@@ -164,6 +214,178 @@ check() {
   fi
 }
 
+# --- what is NEW, what is yesterday's, and when yesterday's can clear -------
+#
+# The bug class this exists for: a check whose oracle is a RECORD of a past run
+# reports that record every morning until the job that wrote it runs again. On
+# 2026-08-25 two of three PROBLEMs were the previous Monday's vm-222 failure,
+# already worked on, and unable to change before the following Monday 05:30 no
+# matter what anyone fixed. The script's header has always reasoned about the
+# false-GREEN half of this (launchd keeps `last exit code = 0` for ever); this
+# is the false-RED mirror, which went unhandled for as long.
+#
+# Nothing is suppressed. Suppression is how a real fault gets lost; the fix is
+# to make the report say which findings it has already said, and what the reader
+# would have to do to change them.
+
+# finding_key <text> — the identity of a finding, stable across days.
+#
+# Normalises the ONE volatile thing a finding's evidence carries: the age suffix
+# check_fleet_verify appends, "(25h ago)" -> "(Nh ago)". Nothing else, and
+# deliberately not a general digit-collapse: "failed: vm-222" and "failed:
+# vm-223" are different faults and must not share an identity.
+#
+# The stored key is the normalised STRING, not a hash of it. shasum on macOS and
+# sha1sum on Linux are a portability split for no gain, and a state file you can
+# read with cat is one you can debug at 07:00 on a phone.
+finding_key() {
+  print -r -- "$1" | sed -E 's/\(([0-9]+)([hd]) ago\)/(N\2 ago)/g'
+}
+
+# load_findings — fill FIRST_SEEN from the previous run's file.
+#
+# An absent, unreadable or garbled file means every finding reads NEW. That is
+# the right answer on a first run, and the safe direction for a failed write:
+# louder, never quieter. A line whose first field is not a number is skipped
+# rather than trusted, so a half-written file cannot date a finding to 1970.
+load_findings() {
+  typeset -gA FIRST_SEEN
+  FIRST_SEEN=()
+  [[ -r "$FINDINGS" ]] || return 0
+  local ts key
+  while IFS=$'\t' read -r ts key; do
+    [[ -n "$key" && "$ts" == <-> ]] && FIRST_SEEN[$key]="$ts"
+  done <"$FINDINGS"
+  return 0
+}
+
+# save_findings <now-epoch> — rewrite the file to EXACTLY the current findings.
+#
+# Two properties matter and both are about what is absent. A cleared finding
+# falls out, so this is self-clearing rather than an ever-growing mute list —
+# the shape that eventually hides a live fault behind a stale entry. And it is
+# called once, after a complete run, so a watchdog that died halfway leaves
+# yesterday's file intact and the findings it never reached read as REPEAT
+# tomorrow rather than all resetting to NEW.
+#
+# printf, not `print -r`: the format is tab-separated and `print -r` does not
+# expand \t, so the file would be separated by the two literal characters
+# backslash-t, parse back as one field, and date every finding to today for ever.
+save_findings() {
+  local now="$1" f key
+  : >"$FINDINGS" || return 0
+  (( ${#FAILURES[@]} > 0 )) || return 0
+  for f in "${FAILURES[@]}"; do
+    key=$(finding_key "$f")
+    printf '%s\t%s\n' "${FIRST_SEEN[$key]:-$now}" "$key" >>"$FINDINGS"
+  done
+  return 0
+}
+
+# next_fire <agent> [now-epoch] — "Mon 2026-08-31 05:30|6", or nothing.
+#
+# `launchctl print` does NOT carry a next-fire date for a calendar-interval job
+# (checked on no.justresults.vm-verify, 2026-08-25: it prints runs, last exit
+# code and the stream name, and stops). So the plist is the only source, and
+# plistlib is a better reader of it than any sed.
+#
+# Nothing is printed when the plist is missing, unreadable, carries no
+# StartCalendarInterval, or names no Hour: a next-run time that is wrong is
+# worse than one that is absent, because absent is visibly absent.
+#
+# Whole-DAY granularity, so a run scheduled across a DST boundary is reported an
+# hour out. That is fine for "wait or act?" and is not worth a timezone library.
+next_fire() {
+  local agent="$1" now="${2:-$(date +%s)}"
+  local plist="$AGENT_DIR/no.justresults.$agent.plist"
+  [[ -r "$plist" ]] || return 0
+  "$PY" - "$plist" "$now" 2>/dev/null <<'PYEOF'
+import plistlib, sys, time
+
+path, now = sys.argv[1], int(sys.argv[2])
+try:
+    with open(path, "rb") as fh:
+        spec = plistlib.load(fh).get("StartCalendarInterval")
+except Exception:
+    sys.exit(0)
+if spec is None:
+    sys.exit(0)
+# launchd allows a single dict or an array of them.
+intervals = [spec] if isinstance(spec, dict) else list(spec)
+
+best = None
+for iv in intervals:
+    if not isinstance(iv, dict) or iv.get("Hour") is None:
+        continue                      # "every hour" is not a time we can name
+    weekday, hour, minute = iv.get("Weekday"), iv["Hour"], iv.get("Minute", 0)
+    for day in range(8):              # 8, so a weekly job always finds its day
+        base = time.localtime(now + day * 86400)
+        cand = time.mktime((base.tm_year, base.tm_mon, base.tm_mday,
+                            hour, minute, 0, 0, 0, -1))
+        if cand <= now:
+            continue
+        got = time.localtime(cand)
+        # launchd counts Sunday as 0 AND as 7; Python counts Monday as 0.
+        if weekday is not None and (got.tm_wday + 1) % 7 != weekday % 7:
+            continue
+        if best is None or cand < best:
+            best = cand
+        break
+if best is None:
+    sys.exit(0)
+
+# Calendar days apart, not floor(seconds/86400): from Tuesday noon to Monday
+# 05:30 is 5.7 elapsed days and 6 nights' sleep, and the reader is counting the
+# latter.
+day_of = lambda t: time.mktime(t[:3] + (0, 0, 0, 0, 0, -1))
+days = int(round((day_of(time.localtime(best)) - day_of(time.localtime(now))) / 86400))
+print("%s|%d" % (time.strftime("%a %Y-%m-%d %H:%M", time.localtime(best)), days))
+PYEOF
+}
+
+# render_finding <"label — evidence"> <first-seen-epoch> <now-epoch>
+#
+# One headline entry: the finding, how long it has been saying this, and — where
+# a scheduled job owns the evidence — when it can next change and how to change
+# it now. Indented continuation lines, so the bullet list stays scannable on a
+# phone.
+render_finding() {
+  local entry="$1" seen="$2" now="$3"
+  local label="${entry%% — *}"
+  local age_d=$(( ( now - seen ) / 86400 ))
+
+  if (( age_d < 1 )); then
+    print -r -- "• $label — NEW"
+  else
+    # GNU form then BSD form, and the verdict is whether the OUTPUT LOOKS LIKE A
+    # DATE — never the exit code. `date -r` means "reference file" on GNU and
+    # "epoch" on BSD, so the wrong one here does not fail, it answers about the
+    # wrong thing. Same rule as the stat pair in check_fleet_verify.
+    local since
+    since=$(date -d "@$seen" '+%m-%d' 2>/dev/null)
+    [[ "$since" == <->-<-> ]] || since=$(date -r "$seen" '+%m-%d' 2>/dev/null)
+    [[ "$since" == <->-<-> ]] || since="?"
+    print -r -- "• $label — REPEAT since $since (${age_d}d)"
+  fi
+  print -r -- "    ${entry#* — }"
+
+  # The owning agent: a check_agent label IS one, and REMEDY names the rest.
+  local agent="${REMEDY[$label]:-}"
+  [[ -n "$agent" ]] || [[ ! -r "$AGENT_DIR/no.justresults.$label.plist" ]] || agent="$label"
+  [[ -n "$agent" ]] || return 0
+
+  local when; when=$(next_fire "$agent" "$now")
+  if [[ -n "$when" ]]; then
+    local at="${when%|*}" in_d="${when#*|}"
+    case "$in_d" in
+      0) print -r -- "    cannot clear before $at (today)" ;;
+      1) print -r -- "    cannot clear before $at (tomorrow)" ;;
+      *) print -r -- "    cannot clear before $at (in ${in_d}d)" ;;
+    esac
+  fi
+  print -r -- "    re-run now: launchctl kickstart -k gui/$(id -u)/no.justresults.$agent"
+}
+
 # --- bb: launchd agents ----------------------------------------------------
 #
 # Asserts the program file EXISTS, not merely that the agent is registered.
@@ -182,8 +404,30 @@ check_agent() {
          | sed -n 's/.*last exit code = //p' | head -1)
   case "$rc" in
     ""|0|"(never exited)") return 0 ;;
-    *) echo "last exit code $rc"; return 1 ;;
   esac
+
+  # Where a status-file reader already judges this agent's last run, the exit
+  # code is the SAME FACT and must not be a second finding. On 2026-08-25
+  # vm-222's guard.py drift arrived as `vm-verify — last exit code 2` AND as
+  # `weekly fleet verify — last run FAILED`, so the headline said 3 problems
+  # over 2, and fixing one thing would have cleared two lines.
+  #
+  # The file is the stronger oracle, not merely the tidier one: vm-verify.sh
+  # writes it on every path out including its refusals, so it says WHY, and it
+  # has an mtime, which is the only thing that can report a job that stopped
+  # firing. This demotion is safe only under that pair of properties — it is
+  # keyed to specific agents for that reason, and adding one needs the proof,
+  # not the assumption.
+  #
+  # Everything above this line still fails: not loaded, and program missing,
+  # are conditions no status file can speak for.
+  local carrier="${AGENT_STATUS_READER[$label]:-}"
+  if [[ -n "$carrier" ]]; then
+    echo "rc $rc — verdict carried by \"$carrier\""
+    return 0
+  fi
+  echo "last exit code $rc"
+  return 1
 }
 
 # --- CI health -------------------------------------------------------------
@@ -415,18 +659,29 @@ check_standard_pushed() {
   # first live run, and tests/authoring-host-tests.sh now pins it.
   local home="${STANDARD_HOME:-~/.claude}"
   local exempt_path="${STANDARD_EXEMPT:-settings.json}"
+  local robot_path="${STANDARD_ROBOT:-projects/*/memory/*.md}"
 
   # One probe, run locally for this machine and over ssh for the others. The
   # local case is not an optimisation: where the control node is also a place
   # work happens, `ssh bb` from bb is a round trip through sshd for nothing, and
   # having a local path is what lets the machine running this watch itself.
+  # -uall on every count, so an untracked DIRECTORY is listed as the files
+  # inside it. Without it git collapses `skills/graphify/` to one entry, which
+  # made "2098 lines on one disk" read as "1 uncommitted path" — and, worse,
+  # leaves an entry that is a directory rather than a file, which no
+  # :(exclude,glob) on *.md can then cancel. The robot bucket depends on that.
+  #
+  # :(glob) is stated explicitly rather than left to git's default pathspec
+  # matching, where `*` crosses `/` — projects/*/memory/*.md must mean exactly
+  # one slug level and one file, or the exemption quietly widens.
   probe="cd $home 2>/dev/null || exit 9
     git fetch --quiet origin 2>/dev/null || exit 8
-    printf '%s %s %s %s %s' \
+    printf '%s %s %s %s %s %s' \
       \"\$(git rev-list --count @{u}..HEAD)\" \
       \"\$(git rev-list --count HEAD..@{u})\" \
-      \"\$(git status --porcelain -- . ':(exclude)$exempt_path' | wc -l | tr -d ' ')\" \
-      \"\$(git status --porcelain -- '$exempt_path' | wc -l | tr -d ' ')\" \
+      \"\$(git status --porcelain -uall -- . ':(exclude)$exempt_path' ':(exclude,glob)$robot_path' | wc -l | tr -d ' ')\" \
+      \"\$(git status --porcelain -uall -- '$exempt_path' | wc -l | tr -d ' ')\" \
+      \"\$(git status --porcelain -uall -- ':(glob)$robot_path' | wc -l | tr -d ' ')\" \
       \"\$(git rev-parse --short HEAD)\""
 
   if [[ "$host" == "localhost" ]]; then
@@ -444,23 +699,33 @@ check_standard_pushed() {
     return 1
   }
 
+  local robot
   local -a f
   f=(${=out})
-  (( ${#f[@]} == 5 )) || { echo "$host returned an unreadable probe: ${out:0:60}"; return 1; }
-  ahead="${f[1]}"; behind="${f[2]}"; dirty="${f[3]}"; exempt="${f[4]}"; head="${f[5]}"
+  (( ${#f[@]} == 6 )) || { echo "$host returned an unreadable probe: ${out:0:60}"; return 1; }
+  ahead="${f[1]}"; behind="${f[2]}"; dirty="${f[3]}"; exempt="${f[4]}"
+  robot="${f[5]}"; head="${f[6]}"
+
+  # The robot count rides along on EVERY verdict, pass or fail. It is demoted,
+  # not dropped: a machine-written note still lives on one disk until someone
+  # commits it, and the only thing being taken away is its ability to raise an
+  # alarm about it every single morning.
+  local also=""
+  (( robot > 0 )) && also=", $robot memory note(s) uncommitted (machine-written)"
 
   if (( ahead > 0 )); then
-    echo "$host has $ahead unpushed commit(s) at $head -- work origin has never seen"
+    echo "$host has $ahead unpushed commit(s) at $head -- work origin has never seen$also"
     return 1
   fi
   if (( dirty > 0 )); then
-    echo "$host has $dirty uncommitted path(s) at $head -- standard work on one disk only"
+    echo "$host has $dirty uncommitted path(s) at $head -- standard work on one disk only$also"
     return 1
   fi
 
   local note="$host $head"
   (( behind > 0 )) && note="$note, ${behind} behind origin (harmless -- origin has more)"
   (( exempt > 0 )) && note="$note, $exempt_path modified locally (per-machine, exempt)"
+  note="$note$also"
   echo "$note"
   return 0
 }
@@ -969,13 +1234,18 @@ body=$(<"$BODY_TMP")
 rm -f "$BODY_TMP"
 failed=${#FAILURES[@]}
 stamp=$(date '+%Y-%m-%d %H:%M')
+now=$(date +%s)
+
+load_findings   # what the previous run was already saying
 
 {
   if (( failed > 0 )); then
     print -r -- "*Estate watchdog — ${failed} PROBLEM(S)*"
     print -r -- "$stamp · ${CHECKS} checks"
     print -r -- ""
-    for f in "${FAILURES[@]}"; do print -r -- "• $f"; done
+    for f in "${FAILURES[@]}"; do
+      render_finding "$f" "${FIRST_SEEN[$(finding_key "$f")]:-$now}" "$now"
+    done
   else
     print -r -- "*Estate watchdog — all clear*"
     print -r -- "$stamp · ${CHECKS} checks, 0 problems"
@@ -985,6 +1255,9 @@ stamp=$(date '+%Y-%m-%d %H:%M')
   print -r -- "$body"
   print -r -- '```'
 } >"$REPORT"
+
+# After the report is written, and only after a complete run. See save_findings.
+save_findings "$now"
 
 # ALWAYS push, even on a clean day. The decision of whether to speak belongs to
 # the Hermes side, because absence must mean exactly one thing: the report did

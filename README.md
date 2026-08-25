@@ -161,7 +161,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 115 checks in all:
+playbook, then the suites that need no fleet — 154 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -170,8 +170,9 @@ playbook, then the suites that need no fleet — 115 checks in all:
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
-| `vm-verify-tests.sh` | the weekly verify — the wrapper and the watchdog's reader |
-| `authoring-host-tests.sh` | unpushed standard work, and the one machine list |
+| `vm-verify-tests.sh` | the weekly verify — the wrapper, the watchdog's reader, and one-run-one-finding |
+| `watchdog-findings-tests.sh` | NEW vs REPEAT, when a repeat can clear, and the self-clearing state file |
+| `authoring-host-tests.sh` | unpushed standard work, the machine list, and which paths a robot writes |
 | `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
 | `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
 | `claude-update-tests.sh` | the weekly updater, including that launchd's PATH still finds ansible |
@@ -492,11 +493,47 @@ cp ansible/scripts/no.justresults.estate-watchdog.plist ~/Library/LaunchAgents/
 ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
-ansible/tests/vm-verify-tests.sh              # 13 tests; the weekly verify, both halves
-ansible/tests/authoring-host-tests.sh         # 9 tests; unpushed standard work, and the one list
+ansible/tests/vm-verify-tests.sh              # 17 tests; the weekly verify, both halves
+ansible/tests/watchdog-findings-tests.sh      # 31 tests; NEW vs REPEAT, and when a repeat can clear
+ansible/tests/authoring-host-tests.sh         # 13 tests; unpushed standard work, and the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
 ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
 ```
+
+**It must not report its own history** (added 2026-08-25). On that morning the report carried
+3 PROBLEMs and there was one fault. Two lines were the *previous Monday's* vm-222 failure — read
+once from launchd's exit code and once from `~/.vm-verify-status`, both of them records of a job
+that fires weekly, so neither could change before the next Monday however thoroughly the fault was
+fixed. The third was a `projects/*/memory/*.md` note that **Claude Code's auto-memory had written**,
+reported as "standard work on one disk only". One class, three mechanisms: a watchdog restating what
+it already said, in the voice it uses for a fire.
+
+The header has always reasoned about the false-*green* half of this — launchd keeps
+`last exit code = 0` for ever. This is the false-*red* mirror, and nothing is suppressed to fix it:
+
+- **`finding_key` gives a finding an identity** that survives a day passing (the `(25h ago)` suffix
+  is normalised) but not a changed fault (`vm-222` and `vm-223` stay distinct, and so do exit 2 and
+  exit 4). `~/.estate-watchdog-findings` remembers when each was first seen, so the headline reads
+  `NEW` or `REPEAT since 08-24 (1d)`. The file is rewritten to exactly the current set, so a cleared
+  finding falls out — it is self-clearing, never a growing mute list.
+- **A repeat carries the two facts that make it actionable**: `cannot clear before Mon 2026-08-31
+  05:30 (in 6d)`, read from the *installed* plist's `StartCalendarInterval` (`launchctl print` does
+  not expose a next-fire date), and the `launchctl kickstart -k` line that forces it sooner.
+- **One run is one finding.** `AGENT_STATUS_READER` names the agents whose verdict a status file
+  already carries; for those, a non-zero exit code becomes corroboration —
+  `rc 2 — verdict carried by "weekly fleet verify"` — not a second problem. Safe only because
+  `vm-verify.sh` writes that file on **every** path out including its refusals; another agent needs
+  the same proof, not the assumption.
+- **Machine-written paths are a note, not an alarm.** `STANDARD_ROBOT` is `projects/*/memory/*.md`,
+  which is the whole of what `~/.claude/.gitignore` admits from that tree. They stay counted
+  (`1 memory note(s) uncommitted (machine-written)`) and visible on every problem day and on the
+  Monday heartbeat, so nothing sits unseen for more than a week — they simply stop raising an alarm
+  about work no human did.
+
+The rule that generalises, and the reason the fix was worth more than the three patches:
+**a fix is not done until the job that found it has run again.** Verified the same day — vm-222's
+`guard.py` already matched the golden checkout, a kickstart flipped `~/.vm-verify-status` to
+`OK · 9 hosts, 0 failed`, and the report went from 3 PROBLEMs to all clear.
 
 **Is the standard all on GitHub?** (added 2026-08-16). Three lines: one per machine in
 `golden_author_hosts`, plus the golden checkout the deploy reads. Preflight asks the same question,

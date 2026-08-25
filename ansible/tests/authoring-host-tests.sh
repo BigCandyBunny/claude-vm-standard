@@ -41,6 +41,7 @@ typeset -f check_standard_pushed >/dev/null || {
   print -r -- "could not extract check_standard_pushed from $WATCHDOG"; exit 1; }
 
 STANDARD_EXEMPT="${STANDARD_EXEMPT:-settings.json}"
+STANDARD_ROBOT="${STANDARD_ROBOT:-projects/*/memory/*.md}"
 
 # A real git repo with an "origin" it can fetch from, because the check runs
 # `git fetch` and counts against @{u}. A fake would only test the fake.
@@ -120,6 +121,67 @@ if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
   ok "the exemption does not cover a real edit beside it ($out)"
 else
   bad "exempt plus real work" "rc=$rc out=$out"
+fi
+
+# --- 5b. a path a MACHINE wrote is a note, not a failure -------------------
+# Claude Code's auto-memory appends to projects/<slug>/memory/*.md during
+# ordinary sessions. On 2026-08-25 one such file — catalyze-pr-workflow.md —
+# made this check a top-line PROBLEM about work no human had done, on a morning
+# whose other two problems were also the watchdog restating its own history.
+# A guard that reports its own estate's robots is crying wolf by construction.
+#
+# It stays VISIBLE, though: the point is to stop it raising an alarm, not to
+# stop it being counted, or memory notes would sit on one disk unremarked.
+build_repo
+mkdir -p "$TMP/work/projects/-mnt-projects-catalyze-ai/memory"
+printf 'a note claude wrote itself\n' \
+  >"$TMP/work/projects/-mnt-projects-catalyze-ai/memory/catalyze-pr-workflow.md"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc == 0 )) && [[ "$out" == *machine-written* ]]; then
+  ok "a machine-written memory note passes, and is still counted ($out)"
+else
+  bad "robot path" "rc=$rc out=$out"
+fi
+
+# --- 5c. the robot bucket is one directory shape, not a blanket -----------
+# `git ls-files projects/` in ~/.claude is 81 files and every one of them is
+# projects/*/memory/*.md, because .gitignore:89-97 admits nothing else. So the
+# exclusion must be exactly that shape: a .jsonl transcript smuggled in under
+# memory/, or anything at projects/<slug>/ itself, is not a memory note and
+# must not inherit the exemption.
+build_repo
+mkdir -p "$TMP/work/projects/-x/memory"
+printf 'not a note\n' >"$TMP/work/projects/-x/rogue.md"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
+  ok "a file outside memory/ is not exempt ($out)"
+else
+  bad "robot pathspec too broad" "rc=$rc out=$out"
+fi
+
+build_repo
+mkdir -p "$TMP/work/projects/-x/memory"
+printf '{}\n' >"$TMP/work/projects/-x/memory/transcript.jsonl"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
+  ok "a non-.md file under memory/ is not exempt ($out)"
+else
+  bad "robot pathspec too broad" "rc=$rc out=$out"
+fi
+
+# --- 5d. a robot path does not mask a human one ---------------------------
+# The same rule as the settings.json exemption: it is one path shape, not a
+# mood. Real authored work sitting beside a memory note must still fail, and
+# the note must still be reported alongside it.
+build_repo
+mkdir -p "$TMP/work/projects/-x/memory" "$TMP/work/skills/graphify"
+printf 'a note\n'     >"$TMP/work/projects/-x/memory/note.md"
+printf 'a real skill\n' >"$TMP/work/skills/graphify/SKILL.md"
+out=$(check_standard_pushed localhost); rc=$?
+if (( rc != 0 )) && [[ "$out" == *uncommitted* ]]; then
+  ok "authored work beside a memory note still fails ($out)"
+else
+  bad "robot plus real work" "rc=$rc out=$out"
 fi
 
 # --- 6. behind is not a failure -------------------------------------------

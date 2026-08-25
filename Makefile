@@ -35,6 +35,7 @@ test:
 	ansible/tests/digest-negative-tests.sh
 	ansible/tests/openrouter-credit-tests.sh
 	ansible/tests/vm-verify-tests.sh
+	ansible/tests/watchdog-findings-tests.sh
 	ansible/tests/authoring-host-tests.sh
 	ansible/tests/preflight-negative-tests.sh
 	ansible/tests/tradeflow-bars-tests.sh
