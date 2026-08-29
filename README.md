@@ -344,7 +344,15 @@ Patching is **Ansible's** job, not OpenTofu's — Tofu owns existence and shape,
 state in it gives two sources of truth for one machine. Tofu contributes the inventory groups and,
 via template 8003, the guest agent.
 
-The problem this solves is not out-of-date Ubuntu. Every VM is already on 24.04.4 LTS with
+The play branches on `ansible_os_family`: `apt` for the Debian guests, `pacman` for **vm-326**
+(`.26`, `omarchy`), which joined `linux_vms` on 2026-08-29 and is the estate's only Arch box. Both
+branches carry an explicit guard rather than apt-with-an-else, so a guest that is neither falls
+through to the rescue and is reported as errored — running one distro's patching command on another
+is a worse outcome than a skipped host. Arch gets `update_cache` and `upgrade` in a single task
+because a partial upgrade is unsupported upstream and is how an Arch box breaks. Note
+`/var/run/reboot-required` is Debian-only, so 326 never reports a pending reboot.
+
+The problem this solves is not out-of-date Ubuntu. Every Ubuntu VM is already on 24.04.4 LTS with
 `unattended-upgrades` enabled and zero security updates pending — that part works. What nothing did
 was **reboot**: on 2026-08-01, `.28`, `.29` and `.23` had `/var/run/reboot-required` set with uptimes
 of six to ten weeks. Kernel and libc patches installed, the old code still running, and `apt`
