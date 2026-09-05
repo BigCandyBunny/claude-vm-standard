@@ -326,6 +326,12 @@ estate convention that the VMID's last two digits are the IP's last octet (420 �
 agent would be a better source, but it is absent on every pre-existing VM — which is why template
 8003 bakes it.
 
+Since 2026-09-05 template 8003 also sets `ipconfig0=ip=dhcp`, so a fresh clone comes up on the
+network rather than with a dead NIC and an unreachable login. `ip=dhcp` is not a literal address,
+though, so such a clone still resolves through the VMID convention above. Give any clone that takes
+the `claude_vms` tag a static `ipconfig0` matching its octet — otherwise the inventory addresses a
+host the lease never assigned. See `docs/pve-8003-ipconfig0-change.md`.
+
 The design proved itself on 2026-08-01: `ai` was renumbered 425 → 225 to move it into the prod VMID
 range (2xx prod, 4xx dvlp), and the fleet re-resolved on the next run with no edit anywhere. Membership
 is asked for, not recorded.
