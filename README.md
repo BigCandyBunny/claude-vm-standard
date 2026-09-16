@@ -238,7 +238,9 @@ the reason is in the measurement — see the next section.
 `ansible-playbook provision-shell.yml` gives every Linux VM one identical interactive shell, so a
 Ghostty/tmux pane looks the same whichever host it is attached to. It deploys `~/.zshrc`,
 `~/.config/starship.toml` and `~/.config/micro/settings.json` from `ansible/files/`, installs
-`micro`, and pins `starship` to a single version declared once as `starship_version`.
+`micro`, and pins `starship` to a single version declared once as `starship_version`. Since
+2026-09-16 the `.zshrc` also carries `alias lg=lazygit` and `EDITOR=nvim`, for the tools the
+dev-tools standard installs.
 
 **Why this one installs when `deploy-claude-standard.yml` asserts.** The difference is ownership,
 not inconsistency. Claude Code's prerequisites have an owner — template 8003 bakes `ruff` and
@@ -325,9 +327,8 @@ yazi's optional features come from apt where 24.04 can supply them: `file`, `7zi
 `poppler-utils`, `fd-find` (plus a `/usr/local/bin/fd` symlink — Ubuntu ships it as `fdfind`),
 `ripgrep`, `fzf`, `zoxide`, `xclip`, and `gcc` for treesitter parsers. **Deliberately not
 installed**: `ffmpeg` (97 packages for video thumbnails no headless VM renders), ImageMagick (yazi
-needs >= 7.1.1, 24.04 has 6.9), `resvg` (cargo-only). `~/.zshrc` is untouched: `provision-shell.yml`
-owns it whole, so `alias lg=lazygit` and `EDITOR=nvim` are a change to the shell standard, not
-to this one.
+needs >= 7.1.1, 24.04 has 6.9), `resvg` (cargo-only). `~/.zshrc` is not this play's to touch:
+`provision-shell.yml` owns it whole, which is where `alias lg=lazygit` and `EDITOR=nvim` live.
 
 **LazyVim** is `ansible/files/nvim-standard/`, the MacMini's `~/.config/nvim` captured whole,
 copied to each host (with `backup: true`) and then bootstrapped headless with

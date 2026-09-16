@@ -34,6 +34,11 @@ alias rd=rmdir
 alias l='ls -lah'
 alias s="du -hd | sort -rh" # Storage use soorted in reverse order
 
+# The dev-tools standard (provision-devtools.yml) puts nvim and lazygit on every
+# Linux VM; this is where the shell learns about them.
+alias lg=lazygit
+export EDITOR=nvim
+
 autoload -Uz compinit && compinit
 function d () {
  if [[ -n $1 ]]; then
