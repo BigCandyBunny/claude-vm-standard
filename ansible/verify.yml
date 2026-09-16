@@ -582,3 +582,175 @@
           "{{ shell_tools.results[1].stdout | default('nothing') }}", not
           {{ micro_version }}.
         success_msg: "micro {{ micro_version }}."
+
+- name: Verify yazi, lazygit and LazyVim on every Ubuntu VM
+  hosts: "{{ verify_devtools_hosts | default('linux_vms') }}"
+  gather_facts: true
+  tags: [devtools]
+
+  vars:
+    # Duplicated from provision-devtools.yml deliberately, as the shell play
+    # duplicates its pins; tests/devtools-negative-tests.sh fails if they disagree.
+    yazi_version: "26.9.1"
+    lazygit_version: "0.65.1"
+    nvim_version: "0.12.5"
+    tree_sitter_version: "0.27.0"
+    nvim_root: /opt/nvim-linux-x86_64
+    devtools_home: "{{ ansible_user_dir }}"  # overridable; see the shell play
+    nvim_bin: /usr/local/bin/nvim
+    # The files the standard owns. lazyvim.json is NOT here: LazyVim rewrites its
+    # `news` key after showing release notes, so it is validated as JSON below
+    # instead of compared byte for byte — the same reasoning as micro's settings.
+    nvim_standard_files:
+      - init.lua
+      - lazy-lock.json
+      - lua/config/autocmds.lua
+      - lua/config/keymaps.lua
+      - lua/config/lazy.lua
+      - lua/config/options.lua
+      - lua/plugins/example.lua
+      - stylua.toml
+      - .neoconf.json
+
+  tasks:
+    # The filesystem checks come first and the version probes last, on purpose:
+    # tests/devtools-negative-tests.sh drives this play against a fixture on the
+    # control node, which can reach the file checks and not the Linux binaries.
+    - name: Read the LazyVim standard on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/files/nvim-standard/{{ item }}"
+      loop: "{{ nvim_standard_files }}"
+      register: nvim_golden
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+    - name: Read the delivered LazyVim files on this host
+      ansible.builtin.stat:
+        path: "{{ devtools_home }}/.config/nvim/{{ item }}"
+      loop: "{{ nvim_standard_files }}"
+      register: nvim_actual
+      changed_when: false
+      check_mode: false
+
+    # Both sides come from stat, so the checksum algorithm always matches. The
+    # lock file is in the list: a `:Lazy update` on one host moves that host off
+    # the fleet's plugin set, and this is where that shows.
+    - name: Assert the LazyVim files match the standard byte for byte
+      ansible.builtin.assert:
+        that:
+          - nvim_actual.results[item.0].stat.exists
+          - nvim_actual.results[item.0].stat.checksum == nvim_golden.results[item.0].stat.checksum
+        fail_msg: >-
+          ~/.config/nvim/{{ item.1 }} on {{ inventory_hostname }} is missing or
+          differs from the standard ansible/files/nvim-standard/{{ item.1 }}.
+          Run provision-devtools.yml against this host; if the lock differs, someone
+          ran :Lazy update here and the standard moves via .15, not via a VM.
+        success_msg: "{{ item.1 }} matches."
+      loop: "{{ range(nvim_standard_files | length) | zip(nvim_standard_files) | list }}"
+      loop_control:
+        label: "{{ item.1 }}"
+
+    - name: Validate lazyvim.json parses as JSON
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "import json,sys; json.load(open(sys.argv[1]))"
+          - "{{ devtools_home }}/.config/nvim/lazyvim.json"
+      register: lazyvim_json
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert lazyvim.json exists and parses
+      ansible.builtin.assert:
+        that: lazyvim_json.rc == 0
+        fail_msg: >-
+          {{ devtools_home }}/.config/nvim/lazyvim.json on {{ inventory_hostname }} is
+          missing or is not valid JSON. LazyVim rewrites this file itself, so a corrupt
+          one means nvim exited badly here.
+          python3 said: {{ lazyvim_json.stderr | default('') | trim }}
+        success_msg: "lazyvim.json parses."
+
+    # Network-free: every plugin's checked-out commit against the lock, through
+    # the same script the play uses. A tree that was never restored, lost a
+    # plugin, or was moved by hand fails here by plugin name.
+    - name: Compare every plugin with its locked commit
+      ansible.builtin.script:
+        cmd: >-
+          files/lazy_lock.py check
+          {{ devtools_home }}/.config/nvim/lazy-lock.json
+          {{ devtools_home }}/.local/share/nvim/lazy
+        executable: python3
+      register: lazy_check
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert every plugin is at its locked commit
+      ansible.builtin.assert:
+        that: lazy_check.rc == 0
+        fail_msg: >-
+          LazyVim on {{ inventory_hostname }} is
+          {{ lazy_check.stdout | default('(could not compare)') | trim }}.
+          Run provision-devtools.yml against this host.
+        success_msg: "{{ lazy_check.stdout | trim }}."
+
+    - name: Probe the pinned binaries
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - yazi --version
+        - /usr/local/bin/lazygit --version
+        - "{{ nvim_bin }} --version"
+        - /usr/local/bin/tree-sitter --version
+      register: devtools_probe
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert the four pins
+      ansible.builtin.assert:
+        that: item.1 in (devtools_probe.results[item.0].stdout | default(''))
+        fail_msg: >-
+          {{ devtools_probe.results[item.0].item }} on {{ inventory_hostname }} reports
+          "{{ devtools_probe.results[item.0].stdout_lines | default(['nothing']) | first }}",
+          not {{ item.1 }}. Re-run provision-devtools.yml.
+        success_msg: "{{ item.1 }}."
+      loop:
+        - [0, "{{ yazi_version }}"]
+        - [1, "version={{ lazygit_version }}"]
+        - [2, "NVIM v{{ nvim_version }}"]
+        - [3, "{{ tree_sitter_version }}"]
+      loop_control:
+        label: "{{ item.1 }}"
+
+    - name: Assert nvim on the PATH is the pinned tree
+      ansible.builtin.stat:
+        path: "{{ nvim_bin }}"
+      register: nvim_link
+      changed_when: false
+      check_mode: false
+      failed_when: not nvim_link.stat.exists or nvim_link.stat.lnk_source | default('') != nvim_root ~ '/bin/nvim'
+
+    # yazi's optional dependencies. `command -v` through a login shell, so the
+    # answer is the one an interactive session gets.
+    - name: Probe the yazi dependencies
+      ansible.builtin.command: "zsh -lc 'command -v {{ item }}'"
+      loop: [file, 7z, pdftoppm, fd, rg, fzf, zoxide, xclip, gcc]
+      register: dep_probe
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Assert every yazi dependency resolves
+      vars:
+        missing: "{{ dep_probe.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+      ansible.builtin.assert:
+        that: missing | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} cannot resolve: {{ missing | join(', ') }}.
+          yazi's previews and LazyVim's find/grep degrade silently without them;
+          re-run provision-devtools.yml.
+        success_msg: "all {{ dep_probe.results | length }} dependencies resolve."

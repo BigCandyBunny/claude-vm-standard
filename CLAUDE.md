@@ -42,6 +42,7 @@ does when it half-works, and make that case fail rather than warn.
 ```
 ansible/deploy-claude-standard.yml   # the deploy (preflight → sync)
 ansible/provision-shell.yml          # the shell standard: starship + micro + dotfiles + ssh config
+ansible/provision-devtools.yml       # yazi + lazygit + nvim/LazyVim + tree-sitter, pinned release assets
 ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
@@ -51,6 +52,8 @@ ansible/files/settings.standard.json # the curated settings merged into each VM
 ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
 ansible/files/starship.standard.toml # the prompt config nine of eleven hosts agreed on
 ansible/files/micro-settings.standard.json
+ansible/files/nvim-standard/         # the MacMini's ~/.config/nvim, lock included; LazyVim's pin
+ansible/files/lazy_lock.py           # restore LazyVim to its lock and prove every commit; runs on the VMs
 ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update)
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
@@ -59,14 +62,14 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 12 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 13 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the twelve suites
-that need no fleet — 163 checks. A suite belongs in `check` when it can build its own fixture;
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the thirteen suites
+that need no fleet — 201 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 

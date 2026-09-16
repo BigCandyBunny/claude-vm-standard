@@ -1,0 +1,609 @@
+---
+# yazi, lazygit and LazyVim on every Ubuntu VM.
+#
+# Same shape as provision-shell.yml, for the same reason: none of these tools has
+# another owner. The reference is the MacMini (bb, .15), where all three arrived
+# via brew and LazyVim is the stock starter with a lock file. Nothing in the
+# estate installs them, so Ansible takes ownership — installing and pinning.
+#
+# One mechanism for every binary: a release asset pinned by version AND sha256,
+# a probe that skips the download when the pin is already there (a converged
+# host makes zero network requests), and an assert after install so a
+# half-install cannot report success. Ubuntu 24.04's archive is not an option
+# for the three tools themselves: it has no yazi or lazygit, and its neovim is
+# 0.9.5 where LazyVim requires >= 0.11.2.
+#
+# The apt set is yazi's optional-dependency list as far as 24.04 can supply it,
+# plus gcc for nvim-treesitter. ffmpeg is left out on Leif's decision
+# (2026-09-16): 97 packages for video thumbnails no headless VM will render.
+# ImageMagick is left out because yazi wants >= 7.1.1 and 24.04 ships 6.9.
+#
+# LazyVim: files/nvim-standard/ is .15's ~/.config/nvim captured whole. It is
+# copied to ~/.config/nvim and then `nvim --headless "+Lazy! restore"` installs
+# every plugin at the commit lazy-lock.json names — so nine VMs and .15 run the
+# same plugin tree. Mason's language servers install on first interactive use,
+# as LazyVim does everywhere; the play does not pre-empt that.
+#
+# Run:      cd ansible && ansible-playbook provision-devtools.yml
+# Dry run:  add --check --diff   (downloads and the restore are skipped by design)
+# One host: add --limit vm-420
+# Canary:   --limit vm-420 first, then ssh in and open nvim, yazi and lazygit.
+- name: Provision yazi, lazygit and LazyVim on every Ubuntu VM
+  hosts: linux_vms
+  gather_facts: true
+  # Nothing here reboots or restarts a service, so the fleet can go at once.
+  serial: "{{ devtools_serial | default('100%') }}"
+  ignore_unreachable: true
+
+  vars:
+    # The pins live here and in verify.yml; tests/devtools-negative-tests.sh
+    # fails if the two ever disagree. Every asset name and digest was read from
+    # the GitHub release on 2026-09-16.
+    yazi_version: "26.9.1"
+    lazygit_version: "0.65.1"
+    nvim_version: "0.12.5"
+    tree_sitter_version: "0.27.0"
+    nvim_root: /opt/nvim-linux-x86_64
+
+    yazi_deb_url: "https://github.com/sxyazi/yazi/releases/download/v{{ yazi_version }}/yazi-x86_64-unknown-linux-gnu.deb"
+    yazi_deb_sha256: "331d6247c0a0fd549f14cd599a928a529b8b22eded1bb1f61a518376c7621b45"
+    lazygit_url: "https://github.com/jesseduffield/lazygit/releases/download/v{{ lazygit_version }}/lazygit_{{ lazygit_version }}_linux_x86_64.tar.gz"
+    lazygit_sha256: "02beacbcda0fa342e50ae3480ba8147307353af3fb28e1d5f790e02329c201a6"
+    nvim_url: "https://github.com/neovim/neovim/releases/download/v{{ nvim_version }}/nvim-linux-x86_64.tar.gz"
+    nvim_sha256: "bce0f56eda1f1b1db6eee8f4133d7a38813ea07933837dd1777411ca384c6875"
+    tree_sitter_url: "https://github.com/tree-sitter/tree-sitter/releases/download/v{{ tree_sitter_version }}/tree-sitter-linux-x64.gz"
+    tree_sitter_sha256: "20a1f39ec1c45f2211492dcb8881c802b643b554bb196869a29ac3778277fa77"
+
+    # yazi's optional dependencies that 24.04 can supply, plus gcc for treesitter.
+    # `file` is yazi's one hard prerequisite. fd-find installs as `fdfind`; the
+    # symlink task below is what makes `fd` resolve, which yazi and LazyVim need.
+    devtools_apt_packages:
+      - file
+      - 7zip
+      - poppler-utils
+      - fd-find
+      - ripgrep
+      - fzf
+      - zoxide
+      - xclip
+      - gcc
+
+    # Overridable so tests can point the play at a fixture, as verify.yml does.
+    devtools_home: "{{ ansible_user_dir }}"
+    nvim_bin: /usr/local/bin/nvim
+
+  pre_tasks:
+    # A run before the .15 capture would install LazyVim with no lock and let
+    # every host resolve its own plugin versions — the drift this play exists
+    # to prevent. Fail on the control node instead.
+    - name: Stat the LazyVim standard on the control node
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/files/nvim-standard/{{ item }}"
+      loop:
+        - init.lua
+        - lazy-lock.json
+        - lua/config/lazy.lua
+      register: nvim_artefacts
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      check_mode: false
+
+    - name: Assert the LazyVim standard exists and is non-empty
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.size > 0
+        fail_msg: >-
+          Missing or empty ansible/files/nvim-standard/{{ item.item }}. The standard
+          is the MacMini's ~/.config/nvim captured on 2026-09-16; restore it from git
+          rather than re-capturing by hand.
+      loop: "{{ nvim_artefacts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      delegate_to: localhost
+      run_once: true
+
+  tasks:
+    - name: Provision this host
+      block:
+        - name: Confirm the host is actually reachable
+          ansible.builtin.ping:
+          register: connectivity
+
+        - name: Mark the host as reached
+          ansible.builtin.set_fact:
+            host_reached: "{{ not (connectivity.unreachable | default(false)) }}"
+
+        # linux_vms is "every running l26 guest", which today includes vm-326, an
+        # Arch host (omarchy). Every asset below is an x86_64 Linux build and the
+        # apt set is Ubuntu's; a host that is neither fails here by name rather
+        # than half-installing.
+        - name: Assert this is an x86_64 Ubuntu host
+          ansible.builtin.assert:
+            that:
+              - ansible_distribution == 'Ubuntu'
+              - ansible_architecture == 'x86_64'
+            fail_msg: >-
+              {{ inventory_hostname }} is {{ ansible_distribution }} on
+              {{ ansible_architecture }}; this play installs x86_64 builds through
+              apt and is not for it.
+
+        - name: Refresh the package index
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+          become: true
+          register: apt_cache
+          retries: 2
+          delay: 10
+          until: apt_cache is succeeded
+
+        - name: Install the apt dependencies
+          ansible.builtin.apt:
+            name: "{{ devtools_apt_packages }}"
+            state: present
+          become: true
+          register: apt_deps
+
+        - name: Make fd resolve to Ubuntu's fdfind
+          ansible.builtin.file:
+            src: /usr/bin/fdfind
+            dest: /usr/local/bin/fd
+            state: link
+          become: true
+          when: not ansible_check_mode
+
+        # ---- yazi -------------------------------------------------------------
+        - name: Probe the installed yazi
+          ansible.builtin.command: yazi --version
+          register: yazi_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Record the installed yazi version
+          ansible.builtin.set_fact:
+            yazi_have: "{{ (yazi_probe.stdout | default('')) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('absent', true) }}"
+
+        - name: Fetch the yazi package
+          ansible.builtin.get_url:
+            url: "{{ yazi_deb_url }}"
+            dest: /tmp/yazi.deb
+            checksum: "sha256:{{ yazi_deb_sha256 }}"
+            mode: "0644"
+          register: yazi_dl
+          retries: 3
+          delay: 5
+          until: yazi_dl is succeeded
+          when:
+            - yazi_have != yazi_version
+            - not ansible_check_mode
+
+        - name: Install the pinned yazi
+          ansible.builtin.apt:
+            deb: /tmp/yazi.deb
+          become: true
+          when:
+            - yazi_have != yazi_version
+            - not ansible_check_mode
+
+        - name: Remove the yazi package file
+          ansible.builtin.file:
+            path: /tmp/yazi.deb
+            state: absent
+          changed_when: false
+
+        - name: Re-probe yazi
+          ansible.builtin.command: yazi --version
+          register: yazi_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert the yazi pin took
+          ansible.builtin.assert:
+            that: yazi_version in yazi_after.stdout
+            fail_msg: >-
+              yazi still reports "{{ yazi_after.stdout | default('nothing') }}"
+              after the install; expected {{ yazi_version }}.
+          when: not ansible_check_mode
+
+        # ---- lazygit ----------------------------------------------------------
+        - name: Probe the installed lazygit
+          ansible.builtin.command: /usr/local/bin/lazygit --version
+          register: lazygit_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        # lazygit prints `commit=..., version=0.65.1, os=linux, ...`; the version
+        # is the token after `version=`, not the first version-shaped string.
+        - name: Record the installed lazygit version
+          ansible.builtin.set_fact:
+            lazygit_have: >-
+              {{ (lazygit_probe.stdout | default(''))
+                 | regex_search('version=[0-9]+\.[0-9]+\.[0-9]+')
+                 | default('version=absent', true)
+                 | regex_replace('^version=', '') }}
+
+        - name: Fetch the lazygit archive
+          ansible.builtin.get_url:
+            url: "{{ lazygit_url }}"
+            dest: /tmp/lazygit.tar.gz
+            checksum: "sha256:{{ lazygit_sha256 }}"
+            mode: "0644"
+          register: lazygit_dl
+          retries: 3
+          delay: 5
+          until: lazygit_dl is succeeded
+          when:
+            - lazygit_have != lazygit_version
+            - not ansible_check_mode
+
+        - name: Unpack the lazygit binary
+          ansible.builtin.unarchive:
+            src: /tmp/lazygit.tar.gz
+            dest: /tmp
+            remote_src: true
+            include: [lazygit]
+          when:
+            - lazygit_have != lazygit_version
+            - not ansible_check_mode
+
+        - name: Install the pinned lazygit
+          ansible.builtin.copy:
+            src: /tmp/lazygit
+            dest: /usr/local/bin/lazygit
+            remote_src: true
+            mode: "0755"
+            owner: root
+            group: root
+          become: true
+          when:
+            - lazygit_have != lazygit_version
+            - not ansible_check_mode
+
+        - name: Remove the lazygit download
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /tmp/lazygit.tar.gz
+            - /tmp/lazygit
+          changed_when: false
+
+        - name: Re-probe lazygit
+          ansible.builtin.command: /usr/local/bin/lazygit --version
+          register: lazygit_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert the lazygit pin took
+          ansible.builtin.assert:
+            that: ('version=' ~ lazygit_version) in lazygit_after.stdout
+            fail_msg: >-
+              lazygit still reports "{{ lazygit_after.stdout | default('nothing') }}"
+              after the install; expected version={{ lazygit_version }}.
+          when: not ansible_check_mode
+
+        # ---- neovim -----------------------------------------------------------
+        - name: Probe the installed nvim
+          ansible.builtin.command: "{{ nvim_bin }} --version"
+          register: nvim_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Record the installed nvim version
+          ansible.builtin.set_fact:
+            nvim_have: "{{ (nvim_probe.stdout_lines | default(['']) | first) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('absent', true) }}"
+
+        - name: Fetch the nvim archive
+          ansible.builtin.get_url:
+            url: "{{ nvim_url }}"
+            dest: /tmp/nvim.tar.gz
+            checksum: "sha256:{{ nvim_sha256 }}"
+            mode: "0644"
+          register: nvim_dl
+          retries: 3
+          delay: 5
+          until: nvim_dl is succeeded
+          when:
+            - nvim_have != nvim_version
+            - not ansible_check_mode
+
+        # An upgrade unpacks over the old tree otherwise, and a file the new
+        # release dropped would survive to be found by the runtime path.
+        - name: Remove the previous nvim tree
+          ansible.builtin.file:
+            path: "{{ nvim_root }}"
+            state: absent
+          become: true
+          when:
+            - nvim_have != nvim_version
+            - not ansible_check_mode
+
+        - name: Unpack the pinned nvim
+          ansible.builtin.unarchive:
+            src: /tmp/nvim.tar.gz
+            dest: /opt
+            remote_src: true
+            owner: root
+            group: root
+          become: true
+          when:
+            - nvim_have != nvim_version
+            - not ansible_check_mode
+
+        - name: Link nvim onto the PATH
+          ansible.builtin.file:
+            src: "{{ nvim_root }}/bin/nvim"
+            dest: "{{ nvim_bin }}"
+            state: link
+          become: true
+          when: not ansible_check_mode
+
+        - name: Remove the nvim download
+          ansible.builtin.file:
+            path: /tmp/nvim.tar.gz
+            state: absent
+          changed_when: false
+
+        - name: Re-probe nvim
+          ansible.builtin.command: "{{ nvim_bin }} --version"
+          register: nvim_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert the nvim pin took
+          ansible.builtin.assert:
+            that: ('NVIM v' ~ nvim_version) in nvim_after.stdout
+            fail_msg: >-
+              nvim still reports "{{ nvim_after.stdout_lines | default(['nothing']) | first }}"
+              after the install; expected NVIM v{{ nvim_version }}.
+          when: not ansible_check_mode
+
+        # ---- tree-sitter-cli --------------------------------------------------
+        - name: Probe the installed tree-sitter
+          ansible.builtin.command: /usr/local/bin/tree-sitter --version
+          register: ts_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Record the installed tree-sitter version
+          ansible.builtin.set_fact:
+            ts_have: "{{ (ts_probe.stdout | default('')) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('absent', true) }}"
+
+        - name: Fetch the tree-sitter binary
+          ansible.builtin.get_url:
+            url: "{{ tree_sitter_url }}"
+            dest: /tmp/tree-sitter.gz
+            checksum: "sha256:{{ tree_sitter_sha256 }}"
+            mode: "0644"
+          register: ts_dl
+          retries: 3
+          delay: 5
+          until: ts_dl is succeeded
+          when:
+            - ts_have != tree_sitter_version
+            - not ansible_check_mode
+
+        # A bare gzip, not a tarball, so unarchive cannot open it.
+        - name: Decompress the tree-sitter binary
+          ansible.builtin.command: gunzip -f /tmp/tree-sitter.gz
+          changed_when: true
+          when:
+            - ts_have != tree_sitter_version
+            - not ansible_check_mode
+
+        - name: Install the pinned tree-sitter
+          ansible.builtin.copy:
+            src: /tmp/tree-sitter
+            dest: /usr/local/bin/tree-sitter
+            remote_src: true
+            mode: "0755"
+            owner: root
+            group: root
+          become: true
+          when:
+            - ts_have != tree_sitter_version
+            - not ansible_check_mode
+
+        - name: Remove the tree-sitter download
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /tmp/tree-sitter.gz
+            - /tmp/tree-sitter
+          changed_when: false
+
+        - name: Re-probe tree-sitter
+          ansible.builtin.command: /usr/local/bin/tree-sitter --version
+          register: ts_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert the tree-sitter pin took
+          ansible.builtin.assert:
+            that: tree_sitter_version in ts_after.stdout
+            fail_msg: >-
+              tree-sitter still reports "{{ ts_after.stdout | default('nothing') }}"
+              after the install; expected {{ tree_sitter_version }}.
+          when: not ansible_check_mode
+
+        # ---- LazyVim ----------------------------------------------------------
+        - name: Ensure the config directory exists
+          ansible.builtin.file:
+            path: "{{ devtools_home }}/.config"
+            state: directory
+            mode: "0755"
+
+        # backup: true keeps any file this overwrites, per file, next to it. No
+        # host had a ~/.config/nvim on 2026-09-16, so today there is nothing to
+        # keep; the day someone hand-edits one, this is the rollback.
+        - name: Install the LazyVim standard
+          ansible.builtin.copy:
+            src: files/nvim-standard/
+            dest: "{{ devtools_home }}/.config/nvim/"
+            mode: "0644"
+            directory_mode: "0755"
+            backup: true
+          register: nvim_config
+
+        - name: Stat the installed plugin tree
+          ansible.builtin.stat:
+            path: "{{ devtools_home }}/.local/share/nvim/lazy/LazyVim"
+          register: lazyvim_tree
+          changed_when: false
+          check_mode: false
+
+        # files/lazy_lock.py runs `nvim --headless "+Lazy! restore"` and then
+        # compares every plugin's checked-out commit with the lock, repeating
+        # (up to 3 times) until the lock holds. Measured on vm-420, 2026-09-16:
+        # on an empty tree the first restore left gitsigns.nvim and
+        # nvim-treesitter at their branch heads with lazy exiting 0, and the
+        # second pinned them — so lazy's exit code is not the verdict, the
+        # commit comparison is. Runs when the standard changed or the tree is
+        # absent; a converged host skips it, which keeps the play idempotent.
+        - name: Restore the LazyVim plugin tree to the lock
+          ansible.builtin.script:
+            cmd: >-
+              files/lazy_lock.py restore {{ nvim_bin }}
+              {{ devtools_home }}/.config/nvim/lazy-lock.json
+              {{ devtools_home }}/.local/share/nvim/lazy
+              --home {{ devtools_home }}
+            executable: python3
+          register: lazy_restore
+          # Gated by the two conditions below, so when it runs it changed things.
+          changed_when: true
+          when:
+            - nvim_config.changed or not lazyvim_tree.stat.exists
+            - not ansible_check_mode
+
+        # Network-free, and run whether or not the restore did: a host whose
+        # tree drifted since the last run fails here by plugin name.
+        - name: Compare every plugin with its locked commit
+          ansible.builtin.script:
+            cmd: >-
+              files/lazy_lock.py check
+              {{ devtools_home }}/.config/nvim/lazy-lock.json
+              {{ devtools_home }}/.local/share/nvim/lazy
+            executable: python3
+          register: lazy_check
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: not ansible_check_mode
+
+        - name: Assert every plugin is at its locked commit
+          ansible.builtin.assert:
+            that: lazy_check.rc == 0
+            fail_msg: >-
+              LazyVim on {{ inventory_hostname }} is
+              {{ lazy_check.stdout | default('(could not compare)') | trim }}.
+              The restore said: {{ lazy_restore.stdout | default('not run') | trim }}
+          when: not ansible_check_mode
+
+        - name: Record what changed on this host
+          ansible.builtin.set_fact:
+            devtools_ok: true
+            yazi_installed: "{{ (yazi_have != yazi_version) | bool }}"
+            yazi_from: "{{ yazi_have }}"
+            lazygit_installed: "{{ (lazygit_have != lazygit_version) | bool }}"
+            lazygit_from: "{{ lazygit_have }}"
+            nvim_installed: "{{ (nvim_have != nvim_version) | bool }}"
+            nvim_from: "{{ nvim_have }}"
+            ts_installed: "{{ (ts_have != tree_sitter_version) | bool }}"
+            apt_changed: "{{ apt_deps.changed | bool }}"
+            nvim_config_changed: "{{ nvim_config.changed | bool }}"
+            lazy_restored: "{{ lazy_restore is not skipped }}"
+            lazy_restore_result: "{{ lazy_restore.stdout | default('') | trim }}"
+
+      rescue:
+        - name: Record the failure
+          ansible.builtin.set_fact:
+            devtools_ok: false
+            devtools_error: "{{ ansible_failed_result.msg | default('unknown failure') }}"
+
+- name: Report
+  hosts: linux_vms
+  gather_facts: false
+  run_once: true
+
+  tasks:
+    - name: Collect hosts that got yazi
+      ansible.builtin.set_fact:
+        yazi_hosts: "{{ (yazi_hosts | default([])) + [item + ' (' + (hostvars[item].yazi_from | default('?')) + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].yazi_installed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that got lazygit
+      ansible.builtin.set_fact:
+        lazygit_hosts: "{{ (lazygit_hosts | default([])) + [item + ' (' + (hostvars[item].lazygit_from | default('?')) + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].lazygit_installed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that got nvim
+      ansible.builtin.set_fact:
+        nvim_hosts: "{{ (nvim_hosts | default([])) + [item + ' (' + (hostvars[item].nvim_from | default('?')) + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].nvim_installed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that got tree-sitter
+      ansible.builtin.set_fact:
+        ts_hosts: "{{ (ts_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].ts_installed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts whose apt set changed
+      ansible.builtin.set_fact:
+        apt_hosts: "{{ (apt_hosts | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].apt_changed | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts whose LazyVim tree was restored
+      ansible.builtin.set_fact:
+        lazy_hosts: "{{ (lazy_hosts | default([])) + [item + ' (' + (hostvars[item].lazy_restore_result | default('?')) + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].lazy_restored | default(false) | bool
+      delegate_to: localhost
+
+    - name: Collect hosts that errored
+      ansible.builtin.set_fact:
+        errored: "{{ (errored | default([])) + [item + ': ' + (hostvars[item].devtools_error | default('?'))] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: not (hostvars[item].devtools_ok | default(false) | bool)
+        and (hostvars[item].host_reached | default(false) | bool)
+      delegate_to: localhost
+
+    - name: Collect hosts that were never reached
+      ansible.builtin.set_fact:
+        unreached: "{{ (unreached | default([])) + [item] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: not (hostvars[item].host_reached | default(false) | bool)
+      delegate_to: localhost
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          yazi installed: {{ yazi_hosts | default(['none']) | join(', ') }} |
+          lazygit installed: {{ lazygit_hosts | default(['none']) | join(', ') }} |
+          nvim installed: {{ nvim_hosts | default(['none']) | join(', ') }} |
+          tree-sitter installed: {{ ts_hosts | default(['none']) | join(', ') }} |
+          apt set changed: {{ apt_hosts | default(['none']) | join(', ') }} |
+          LazyVim restored: {{ lazy_hosts | default(['none']) | join(', ') }} |
+          ERRORED: {{ errored | default(['none']) | join(' ; ') }} |
+          NEVER REACHED: {{ unreached | default(['none']) | join(', ') }} --
+          A host that errored or was never reached has some or none of the tools.
+          The fleet is not uniform until both of those read 'none'.

@@ -161,13 +161,15 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 163 checks in all:
+playbook, then the suites that need no fleet — 201 checks in all:
 
 | Suite | Covers |
 | --- | --- |
 | `test_proxmox_tag.py` | the dynamic inventory, stdlib-only |
 | `test_insights_summary.py` | the At-a-Glance extractor |
+| `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
+| `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
 | `vm-verify-tests.sh` | the weekly verify — the wrapper, the watchdog's reader, and one-run-one-finding |
@@ -296,6 +298,66 @@ ansible-playbook provision-shell.yml --limit vm-420   # canary, then LOOK at the
 ansible-playbook provision-shell.yml                  # the fleet
 ansible-playbook verify.yml --tags shell              # assert it stayed converged
 ```
+
+## The dev-tools standard — yazi, lazygit, LazyVim
+
+`ansible-playbook provision-devtools.yml` installs `yazi` (with `ya`), `lazygit`, Neovim with the
+LazyVim starter, and `tree-sitter` on every Ubuntu VM, each pinned to one version declared once
+in the play. Same ownership argument as the shell standard: none of these has another owner. The
+reference is the MacMini, where all three arrived via brew and `~/.config/nvim` is the stock
+`LazyVim/starter` (verified byte-identical to upstream on 2026-09-16) plus its `lazy-lock.json`.
+
+The three tools cannot come from Ubuntu 24.04's archive: it has no `yazi` or `lazygit`, and its
+`neovim` is 0.9.5 where LazyVim requires >= 0.11.2. So each is a **GitHub release asset pinned by
+version and sha256**, probed before download (a converged host makes zero network requests) and
+asserted after install. `yazi` is the release `.deb`, so dpkg tracks it; `lazygit` and
+`tree-sitter` land in `/usr/local/bin`; `nvim` unpacks to `/opt/nvim-linux-x86_64` with a symlink
+on the PATH.
+
+| Pin | Version | Note |
+| --- | --- | --- |
+| `yazi_version` | 26.9.1 | = the MacMini |
+| `lazygit_version` | 0.65.1 | = the MacMini |
+| `nvim_version` | 0.12.5 | current release; the MacMini is on brew's 0.11.5 |
+| `tree_sitter_version` | 0.27.0 | LazyVim lists it for nvim-treesitter |
+
+yazi's optional features come from apt where 24.04 can supply them: `file`, `7zip`,
+`poppler-utils`, `fd-find` (plus a `/usr/local/bin/fd` symlink — Ubuntu ships it as `fdfind`),
+`ripgrep`, `fzf`, `zoxide`, `xclip`, and `gcc` for treesitter parsers. **Deliberately not
+installed**: `ffmpeg` (97 packages for video thumbnails no headless VM renders), ImageMagick (yazi
+needs >= 7.1.1, 24.04 has 6.9), `resvg` (cargo-only). `~/.zshrc` is untouched: `provision-shell.yml`
+owns it whole, so `alias lg=lazygit` and `EDITOR=nvim` are a change to the shell standard, not
+to this one.
+
+**LazyVim** is `ansible/files/nvim-standard/`, the MacMini's `~/.config/nvim` captured whole,
+copied to each host (with `backup: true`) and then bootstrapped headless with
+`nvim --headless "+Lazy! restore" +qa`, which installs every plugin at the commit the lock names.
+The fleet and the MacMini therefore run the same 32 plugins at the same commits. The restore runs
+only when the standard changed or the plugin tree is absent. It goes through
+`ansible/files/lazy_lock.py`, which restores and then compares every plugin's checked-out commit
+with the lock, repeating up to three times until the lock holds — measured on vm-420 on
+2026-09-16: on an empty tree the first restore left `gitsigns.nvim` and `nvim-treesitter` at
+their branch heads with lazy exiting 0, and the second pinned them. lazy's exit code is not the
+verdict; the commit comparison is, and the play asserts it whether or not the restore ran. Mason's language servers install on first interactive launch,
+as LazyVim does everywhere.
+
+`verify.yml --tags devtools` compares the standard's files byte for byte (the lock included, so a
+`:Lazy update` on one VM shows as drift — the standard moves by re-capturing the MacMini, never
+from a VM), validates `lazyvim.json` (LazyVim rewrites its `news` key, so it is parsed rather than
+compared), repeats the commit compare through the same script, asserts the four pins, checks the `nvim` symlink
+points into the pinned tree, and resolves every apt dependency through a login shell.
+`tests/devtools-negative-tests.sh` breaks each of the filesystem checks in a fixture and asserts
+verify fails for that reason; the version probes need a Linux VM and are covered by running
+verify against the fleet.
+
+```bash
+ansible-playbook provision-devtools.yml --check --diff   # dry run; downloads and the restore are skipped
+ansible-playbook provision-devtools.yml --limit vm-420   # canary, then ssh in and open nvim, yazi, lazygit
+ansible-playbook provision-devtools.yml                  # the fleet
+ansible-playbook verify.yml --tags devtools              # assert it stayed converged
+```
+
+Rollout record: `docs/plans/devtools-rollout-plan.md`.
 
 **Monthly maintenance also reclaims the Docker build cache** on hosts that have Docker
 (`update.yml`). `builder prune` only — never `system prune -a`, which would delete tagged images no
