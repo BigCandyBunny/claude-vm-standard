@@ -187,8 +187,8 @@ git -C /Users/leifnaess/Claude-Workspace/sources/claude-config pull --ff-only
 
 ## Outcome — 2026-09-16
 
-Complete on **8 of 9** Ubuntu VMs: .20 (canary), .21, .22, .23, .25, .28, .29, .30. vm-224 is
-held back for disk (phase 7). vm-326 is Arch and out of scope.
+Complete on **all 9** Ubuntu VMs: .20 (canary), .21, .22, .23, .25, .28, .29, .30 on the day,
+and .24 the same evening once Leif had freed disk (phase 7 below). vm-326 is Arch and out of scope.
 
 | Phase | Result |
 | --- | --- |
@@ -227,3 +227,7 @@ cd ~/projects/claude-vm-standard/ansible
 ansible-playbook provision-devtools.yml --limit vm-224
 ansible-playbook verify.yml --tags devtools --limit vm-224
 ```
+
+Phase 7 ran the same evening at 3.2G free: changed=16, failed=0, LazyVim at its lock after 2
+restores (the retry with the lock put back, as designed); verify failed=0 changed=0; second run
+changed=0. 2.8G free afterwards, so the install cost about 0.4G.
