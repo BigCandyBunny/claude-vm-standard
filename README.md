@@ -420,6 +420,10 @@ is a worse outcome than a skipped host. Arch gets `update_cache` and `upgrade` i
 because a partial upgrade is unsupported upstream and is how an Arch box breaks. Note
 `/var/run/reboot-required` is Debian-only, so 326 never reports a pending reboot.
 
+**vm-326 left the standard on 2026-09-25.** It runs Omarchy, a desktop distro with its own update
+flow, and is excluded in `inventory/proxmox_tag.py` (`EXCLUDED_VMIDS`) from `linux_vms` — so no
+provisioning, no verify and no monthly patching. The `pacman` branch above currently has no target.
+
 The problem this solves is not out-of-date Ubuntu. Every Ubuntu VM is already on 24.04.4 LTS with
 `unattended-upgrades` enabled and zero security updates pending — that part works. What nothing did
 was **reboot**: on 2026-08-01, `.28`, `.29` and `.23` had `/var/run/reboot-required` set with uptimes

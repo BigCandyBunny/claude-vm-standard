@@ -197,6 +197,16 @@ class TestLinuxGuests:
     def test_missing_ostype_is_not_assumed_linux(self) -> None:
         assert linux_guests([{"vmid": 999}]) == []
 
+    def test_excludes_guests_outside_the_standard(self) -> None:
+        # vm-326 runs Omarchy, a desktop distro with its own update flow. It is
+        # not part of the VM standard; including it made the weekly verify FAIL
+        # whenever that desktop was down (2026-09-25).
+        vms = [
+            {"vmid": 326, "ostype": "l26", "status": "running"},
+            {"vmid": 420, "ostype": "l26", "status": "running"},
+        ]
+        assert [v["vmid"] for v in linux_guests(vms)] == [420]
+
 
 class TestBuildInventoryGroups:
     def test_emits_env_groups_alongside_claude_vms(self) -> None:

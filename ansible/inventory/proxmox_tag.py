@@ -49,6 +49,10 @@ TOKEN_FILE = Path.home() / ".config" / "pve-token"
 TAG = "claude_vms"
 SUBNET = "192.0.2"
 ANSIBLE_USER = "leif"
+# Linux guests that are NOT part of the VM standard: no shell/devtools
+# provisioning, no verify, no monthly patching. vm-326 runs Omarchy, a desktop
+# distro with its own update flow (2026-09-25).
+EXCLUDED_VMIDS = frozenset({326})
 
 # Standard library only, deliberately. The shebang is `#!/usr/bin/env python3`,
 # so the interpreter is whichever python3 PATH resolves first — and this Mac has
@@ -130,6 +134,7 @@ def linux_guests(vms: list[dict[str, Any]]) -> list[dict[str, Any]]:
         vm
         for vm in vms
         if vm.get("ostype") == "l26"
+        and vm.get("vmid") not in EXCLUDED_VMIDS
         and not vm.get("template")
         and vm.get("status", "running") == "running"
     ]
