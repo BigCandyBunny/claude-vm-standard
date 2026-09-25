@@ -115,10 +115,9 @@
           ansible.builtin.set_fact:
             host_reached: "{{ not (connectivity.unreachable | default(false)) }}"
 
-        # linux_vms is "every running l26 guest", which today includes vm-326, an
-        # Arch host (omarchy). Every asset below is an x86_64 Linux build and the
-        # apt set is Ubuntu's; a host that is neither fails here by name rather
-        # than half-installing.
+        # linux_vms is every running l26 guest the inventory does not exclude.
+        # Every asset below is an x86_64 Linux build and the apt set is Ubuntu's;
+        # a host that is neither fails here by name rather than half-installing.
         - name: Assert this is an x86_64 Ubuntu host
           ansible.builtin.assert:
             that:

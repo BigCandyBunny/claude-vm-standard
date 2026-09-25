@@ -57,11 +57,9 @@
           ansible.builtin.set_fact:
             host_reached: "{{ not (connectivity.unreachable | default(false)) }}"
 
-        # Two package managers, because linux_vms is every running Linux guest
-        # and vm-326 (omarchy) is Arch. The guards are explicit on BOTH branches
-        # rather than apt-with-an-else: a future guest that is neither Debian nor
-        # Arch must fall through to the rescue and be REPORTED as errored, not
-        # silently run one distro's patching command on another.
+        # The apt tasks are guarded to Debian: a guest that is not Debian must
+        # fall through to the rescue and be REPORTED as errored, not run apt.
+        # (An Arch branch patched vm-326 until it left the standard, 2026-09-25.)
         - name: Refresh the package index
           ansible.builtin.apt:
             update_cache: true
@@ -81,18 +79,6 @@
           become: true
           register: apt_upgrade
           when: ansible_os_family == "Debian"
-
-        # Arch has no separate refresh/upgrade step that is safe to split: a
-        # partial upgrade (refreshed index, old packages) is unsupported upstream
-        # and is how an Arch box breaks. `update_cache` with `upgrade` in ONE
-        # task is the full-system -Syu that Arch requires.
-        - name: Refresh the index and apply upgrades
-          community.general.pacman:
-            update_cache: true
-            upgrade: true
-          become: true
-          register: pacman_upgrade
-          when: ansible_os_family == "Archlinux"
 
         # Claude Code is NOT pinned, deliberately. uv pins because the product
         # must be reproducible; this is a tool that writes code the gate then
@@ -197,11 +183,7 @@
         # reported as needing one.
         - name: Record what happened here
           ansible.builtin.set_fact:
-            # Both registers: a skipped task registers as skipped, not changed,
-            # so exactly one of these is ever true and an OR is safe. Reading
-            # apt_upgrade alone reported every patched Arch host as
-            # 'nothing to do'.
-            was_upgraded: "{{ (apt_upgrade.changed | default(false) or pacman_upgrade.changed | default(false)) | bool }}"
+            was_upgraded: "{{ apt_upgrade.changed | default(false) | bool }}"
             did_reboot_now: "{{ (did_reboot is changed) | bool }}"
             reboot_still_needed: "{{ (reboot_required.stat.exists | default(false) and did_reboot is not changed) | bool }}"
             system_state: "{{ post_reboot_state.stdout | default('not rebooted') }}"

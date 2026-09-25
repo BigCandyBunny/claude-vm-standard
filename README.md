@@ -412,17 +412,14 @@ Patching is **Ansible's** job, not OpenTofu's — Tofu owns existence and shape,
 state in it gives two sources of truth for one machine. Tofu contributes the inventory groups and,
 via template 8003, the guest agent.
 
-The play branches on `ansible_os_family`: `apt` for the Debian guests, `pacman` for **vm-326**
-(`.26`, `omarchy`), which joined `linux_vms` on 2026-08-29 and is the estate's only Arch box. Both
-branches carry an explicit guard rather than apt-with-an-else, so a guest that is neither falls
-through to the rescue and is reported as errored — running one distro's patching command on another
-is a worse outcome than a skipped host. Arch gets `update_cache` and `upgrade` in a single task
-because a partial upgrade is unsupported upstream and is how an Arch box breaks. Note
-`/var/run/reboot-required` is Debian-only, so 326 never reports a pending reboot.
+The apt tasks are guarded to `ansible_os_family == "Debian"` rather than run unconditionally, so a
+guest that is not Debian falls through to the rescue and is reported as errored — running one distro's
+patching command on another is a worse outcome than a skipped host.
 
-**vm-326 left the standard on 2026-09-25.** It runs Omarchy, a desktop distro with its own update
-flow, and is excluded in `inventory/proxmox_tag.py` (`EXCLUDED_VMIDS`) from `linux_vms` — so no
-provisioning, no verify and no monthly patching. The `pacman` branch above currently has no target.
+**vm-326 (`.26`, Omarchy) is not part of the standard** (since 2026-09-25). It is a desktop distro with
+its own update flow, excluded in `inventory/proxmox_tag.py` (`EXCLUDED_VMIDS`) from `linux_vms` — so no
+provisioning, no verify and no monthly patching. The `pacman` branch that patched it from 2026-08-29,
+and the `community.general` collection it needed, were removed with it.
 
 The problem this solves is not out-of-date Ubuntu. Every Ubuntu VM is already on 24.04.4 LTS with
 `unattended-upgrades` enabled and zero security updates pending — that part works. What nothing did

@@ -1,10 +1,12 @@
-"""Structural tests for update.yml's package-manager branching.
+"""Structural tests for update.yml's package-manager guards.
 
 update.yml targets `linux_vms`, which is *every* running Linux guest — not the
 `claude_vms` tag. On 2026-08-29 vm-326 (omarchy, 192.0.2.26) joined that group:
 an Arch box in an otherwise Ubuntu fleet. The playbook called
 `ansible.builtin.apt` unconditionally, so the monthly run could only ever error
-on it.
+on it. The apt tasks were guarded to Debian and an Arch branch added; vm-326 left
+the standard on 2026-09-25 and the Arch branch with it. The Debian guards stay,
+so a non-Debian guest is reported as errored rather than run apt against.
 
 The task graph is the artifact under test. Running the play for real needs a
 fleet, so these assert against the YAML the control node actually executes —
@@ -19,7 +21,6 @@ import pytest
 PLAYBOOK = Path(__file__).resolve().parents[1] / "update.yml"
 
 APT = "ansible.builtin.apt"
-PACMAN = "community.general.pacman"
 
 
 def walk(tasks, inherited=()):
@@ -61,36 +62,31 @@ class TestPackageManagerBranching:
         ]
         assert not unguarded, f"apt tasks with no Debian guard: {unguarded}"
 
-    def test_an_arch_branch_exists_and_is_guarded(self, update_tasks):
-        """Guarding apt alone would leave Arch hosts silently unpatched."""
-        arch = [t for t, conds in update_tasks if PACMAN in t and guarded_by(conds, "Archlinux")]
-        assert arch, "no Archlinux-guarded pacman task in update.yml"
 
-    def test_arch_branch_refreshes_and_upgrades(self, update_tasks):
-        """Both halves, or the box drifts while reporting success."""
-        pac = [t[PACMAN] for t, _ in update_tasks if PACMAN in t]
-        assert any(p.get("update_cache") for p in pac), "no pacman index refresh"
-        assert any(p.get("upgrade") for p in pac), "no pacman upgrade"
-
-
-class TestReportingCoversBothBranches:
-    def test_was_upgraded_reads_the_arch_register(self, update_tasks):
-        """The silent-success case: pacman upgrades, the report says it did not.
-
-        `was_upgraded: {{ apt_upgrade.changed | default(false) }}` is false on an
-        Arch host no matter what pacman did, so a patched box is reported as
-        'nothing to do' for ever.
-        """
+class TestReporting:
+    def test_was_upgraded_reads_the_apt_register(self, update_tasks):
+        """Without it every patched host reports 'nothing to do'."""
         recorders = [
-            t["ansible.builtin.set_fact"]
+            t["ansible.builtin.set_fact"]["was_upgraded"]
             for t, _ in update_tasks
             if "ansible.builtin.set_fact" in t
             and "was_upgraded" in t["ansible.builtin.set_fact"]
         ]
         assert recorders, "no task records was_upgraded"
-        in_block = [r["was_upgraded"] for r in recorders if "apt_upgrade" in str(r["was_upgraded"])]
-        assert in_block, "was_upgraded never reads apt_upgrade"
-        assert any("pacman" in str(expr) for expr in in_block), (
-            "was_upgraded ignores the pacman register — an upgraded Arch host "
-            f"reports as not upgraded: {in_block}"
-        )
+        assert any("apt_upgrade" in str(r) for r in recorders), recorders
+
+
+class TestNoCommunityGeneral:
+    def test_no_playbook_uses_community_general(self):
+        """requirements.yml dropped community.general on 2026-09-25.
+
+        It was there only for the pacman branch that patched vm-326 (Omarchy),
+        which left the standard that day. A playbook that uses the collection
+        again without re-declaring it fails at run time on a fresh control node.
+        """
+        users = [
+            p.name
+            for p in PLAYBOOK.parent.glob("*.yml")
+            if "community.general." in p.read_text()
+        ]
+        assert not users, f"playbooks using community.general: {users}"

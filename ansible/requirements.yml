@@ -14,10 +14,3 @@ collections:
   # depends on.
   - name: ansible.posix
     version: ">=2.1.0"
-
-  # community.general.pacman — update.yml patches linux_vms, which since
-  # 2026-08-29 includes vm-326 (omarchy), an Arch guest. ansible.builtin has no
-  # pacman module, and ansible-core does not ship this collection, so the
-  # Arch branch is unrunnable without it declared here.
-  - name: community.general
-    version: ">=10.0.0"
