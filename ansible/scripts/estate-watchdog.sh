@@ -1021,12 +1021,12 @@ run_checks() {
   print -r -- "## bb — scheduled agents"
   # estate-watchdog watches itself: its exit code now means "ran", so a non-zero
   # here is a genuine malfunction rather than a finding it reported.
-  # claude-update was missing from this list until 2026-08-24, when its first
-  # launchd firing failed and nothing said so. tests/agent-coverage-tests.sh now
-  # fails if a plist in scripts/ has no entry here, so the next scheduled job
-  # cannot be added unwatched.
+  # tests/agent-coverage-tests.sh fails if a plist in scripts/ has no entry
+  # here, so a scheduled job cannot be added unwatched. claude-update left this
+  # list on 2026-09-25: each VM now updates itself from cron, and the upstream
+  # lag bound in check_claude_versions is what watches that.
   for a in claude-insights aios-briefing aios-status-endpoint vm-update \
-           aios-backup-pull estate-watchdog vm-verify claude-update; do
+           aios-backup-pull estate-watchdog vm-verify; do
     check "$a" check_agent "$a"
   done
 

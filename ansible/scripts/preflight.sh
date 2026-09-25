@@ -53,7 +53,7 @@ MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-5}"
 typeset -a SSH
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
 
-typeset -a ROWS FAILURES
+typeset -a ROWS FAILURES WARNINGS
 typeset -i CHECKS=0
 
 # row <status> <label> <detail>
@@ -180,8 +180,18 @@ if want deploy; then
       # lets the control node be checked at all when work happens on it too.
       check "no unpushed standard here (localhost)" /bin/sh -c "$author_probe"
     else
-      check "authoring host reachable ($h)" "${SSH[@]}" "$h" true
-      check "no unpushed standard on $h" "${SSH[@]}" "$h" "$author_probe"
+      # Unreachable is a WARN, not a FAIL (2026-09-25): a closed laptop held
+      # every deploy red for days. The deploy warns and continues on it too,
+      # and the daily watchdog still fails on it, so it stays covered.
+      # Reachable-and-dirty is still a FAIL.
+      CHECKS=$((CHECKS + 1))
+      if out=$("${SSH[@]}" "$h" true 2>&1); then
+        row "PASS" "authoring host reachable ($h)" "$out"
+        check "no unpushed standard on $h" "${SSH[@]}" "$h" "$author_probe"
+      else
+        WARNINGS+=("$h")
+        row "WARN" "authoring host reachable ($h)" "not checked: $out"
+      fi
     fi
   done
 fi
@@ -214,5 +224,9 @@ if (( ${#FAILURES} )); then
   exit 1
 fi
 
+if (( ${#WARNINGS} )); then
+  print -r -- "PASS with ${#WARNINGS} warning(s) — not checked: ${(j:, :)WARNINGS}. Safe to proceed."
+  exit 0
+fi
 print -r -- "ALL PASS — safe to proceed."
 exit 0

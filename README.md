@@ -177,7 +177,6 @@ playbook, then the suites that need no fleet — 201 checks in all:
 | `authoring-host-tests.sh` | unpushed standard work, the machine list, and which paths a robot writes |
 | `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
 | `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
-| `claude-update-tests.sh` | the weekly updater, including that launchd's PATH still finds ansible |
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
@@ -812,7 +811,12 @@ defines the standard by construction, and being the orchestrator does not make `
 truth. Remote entries need a working ssh alias on the control node; `localhost` means this machine,
 asked with plain git rather than a round trip through its own sshd.
 
-The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 10
+An **unreachable** author host is a preflight `WARN`, not a `FAIL` (since 2026-09-25): a closed
+laptop held every deploy red for days while it could hold nothing reachable. The deploy already warns
+and continues on it, and the daily watchdog still fails on it. A reachable host with unpushed work is
+still a `FAIL`.
+
+The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 11
 cases driven against fixtures. `PREFLIGHT_GOLDEN_SRC`, `PREFLIGHT_AUTHOR_HOSTS`,
 `PREFLIGHT_AUTHOR_HOME` and `PREFLIGHT_MIN_HOSTS` exist for exactly that: the suite steers the real
 script rather than a copy of its logic, so the two cannot drift.
@@ -845,79 +849,38 @@ estate had ever had was typed by hand. It is launchd rather than cron for the re
 [Scheduling](#scheduling--launchd-not-cron): cron skips a job outright when the Mac is asleep at the
 scheduled minute, which for 05:30 Monday is most weeks.
 
-## Updating Claude Code — weekly, and bounded
+## Updating Claude Code — each VM updates itself
 
 ```
-cd ansible && ansible-playbook claude-update.yml          # whole fleet
+cd ansible && ansible-playbook claude-update.yml          # install/re-assert the cron, update now
 ansible-playbook claude-update.yml --limit vm-420         # one host
+ansible claude_vms -m cron -a "name=claude-update state=absent"   # remove
 ```
 
-`claude-update.yml` runs `claude update` across `claude_vms` and then asserts each host ends with a
-**parseable version**, read separately rather than parsed out of the updater's prose — `claude update`
-words its output differently for "updated" and "already current", and deriving state from either is
-writing a parser for messages the tool is free to reword.
+`claude-update.yml` installs a crontab entry named `claude-update` on every `claude_vms` host:
+**every six hours** at a per-host minute, `zsh -lc 'claude update'`, logging to
+`~/.cache/claude-update.log` on the VM. It then updates once and asserts each host ends with a
+**parseable version**, read separately rather than parsed out of the updater's prose.
 
-Scheduled as `no.justresults.claude-update`, **04:30 Mondays**, running `scripts/claude-update.sh`:
+**Why the VMs and not bb.** Until 2026-09-25 the update was one launchd firing a week on bb
+(`no.justresults.claude-update`). Every update needed bb awake, the Proxmox API up and the inventory
+resolving. On 2026-09-21 04:30 the Proxmox API was down (`No route to host`), the inventory resolved
+0 hosts, the run refused, and the next attempt was a week away — the fleet reached 12 releases behind
+upstream. A per-VM cron has no central dependency, and a VM that was off catches up within six hours
+of coming back. `update.yml` keeps its own `claude update` step as a harmless backstop.
 
-```
-cp ansible/scripts/no.justresults.claude-update.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.claude-update.plist
-tail -f ~/Library/Logs/claude-update.log
-```
-
-The Monday ordering is deliberate: this converges the fleet at 04:30, `vm-verify` asserts it at 05:30,
-and the watchdog reports at 06:40 — so the drift bound is judged against a fleet that has just had its
-chance to converge, not one about to. 04:30 rather than 05:00 keeps it clear of `monthly-update`'s
-slot on a first-of-the-month Monday.
-
-**Why weekly and not part of `update.yml`.** Claude Code ships several releases a week; binding it to
-the monthly apt run let hosts sit a month behind. On 2026-08-18 the fleet held **five versions across
-eight hosts**, 2.1.220 to 2.1.234 — fourteen releases — and nothing failed, because the watchdog only
-alarmed on a *missing* claude. `update.yml` keeps its own `claude update` step as a backstop; it is
-harmless when this job has already run.
-
-**The bound is the point.** `estate-watchdog.sh` fails when the oldest host is more than
-`CLAUDE_MAX_DRIFT` releases behind the newest — **7**, about nine days at the observed cadence, so one
-missed Monday does not alarm and two do. That figure and this job's cadence are a pair: loosen the
-bound if the weekly job goes away, or it goes red in a window nothing is going to close. A test pins
-the default at 7 by reading it out of the script, so editing one without the other fails the gate.
-
-**That bound is not this job's liveness check, and the claim that it was cost a week.** `CLAUDE_MAX_DRIFT`
-compares hosts to *each other*, so a fleet that stops updating **together** stays at spread 0 and reports
-`aligned` — on a version of any age. That is exactly what happened: the 2026-08-24 04:30 firing, the first
-that was launchd's rather than a terminal's, died on `ansible-inventory: command not found` having updated
-nothing, and the report that morning said the fleet was aligned at 2.1.234 while upstream stood at 2.1.241.
-Two mechanisms replace the claim, which is the pair CLAUDE.md demands of every scheduled job — one for
-"a run failed", one for "runs stopped happening":
-
-- **`claude-update` is now in the watchdog's agent loop.** It was never there; its plist shipped with the
-  job on 2026-08-18 and nothing watched it. `tests/agent-coverage-tests.sh` now fails the gate if any
-  `scripts/no.justresults.*.plist` has no entry in that loop, so the next scheduled job cannot be added
-  unwatched.
-- **The fleet is compared to the release, not only to itself.** `CLAUDE_MAX_UPSTREAM_LAG` — **10**, about
-  nine days at the measured 0.8–1.2 releases a day — fails when the **oldest** host is that far behind the
-  version `claude update` would install. Oldest, not newest: `.22` sat at 2.1.238 that morning while seven
-  hosts sat at 2.1.234, and anchoring on the newest lets one hand-updated host speak for the fleet.
-
-The reference is the CLI's own manifest, `claude-code-releases/**latest**` — not npm. The two disagree:
-on 2026-08-24 npm's `stable` tag said 2.1.231 while `latest` said 2.1.241, and the fleet sets no
-`autoUpdatesChannel`, whose default inside the binary is `latest`. Pointing the check at `stable` would
-have reported a stalled fleet as *ahead* of upstream, for ever. A manifest that cannot be read is a failed
-check, never a passing one, and a fleet genuinely ahead of a rolled-back channel passes and says so.
-
-Unlike `vm-verify` this job still writes no status file: the fleet's own version *is* the record, and
-falling behind `latest` is what a stopped updater looks like from the outside.
+**What watches it.** `estate-watchdog.sh` compares the fleet two ways: `CLAUDE_MAX_DRIFT` (**7**) —
+oldest host against newest — and `CLAUDE_MAX_UPSTREAM_LAG` (**10**) — oldest host against the version
+`claude update` would install, read from the CLI's own `claude-code-releases/latest` manifest, not npm.
+The second is the one that matters: a fleet that stops updating *together* holds drift 0 and reads as
+aligned at any age, which is what hid the 2026-08-24 and 2026-09-21 stalls until the upstream check
+existed. A manifest that cannot be read is a failed check, never a passing one.
 
 **A check is only as wide as its host list.** The watchdog's `CLAUDE_HOSTS` is hardcoded on purpose —
-launchd hands the agent neither `ansible` on `PATH` nor a Proxmox token, and a watchdog that cannot run
-is worse than one needing an edit when the fleet changes — but the cost is that it can fall behind the
-tag it mirrors, and it had. `vm-423` (`.23`) joined `claude_vms`, `claude-update.yml` updated it every
-week, and the watchdog checked it nowhere until 2026-08-24; the list now holds all nine. Compare it
-against `ansible-inventory --graph claude_vms` whenever the tag changes.
+launchd hands the agent neither `ansible` on `PATH` nor a Proxmox token — so compare it against
+`ansible-inventory --graph claude_vms` whenever the tag changes.
 
-The 2026-08-24 recovery, for the record: `launchctl start no.justresults.claude-update` →
-`inventory resolved 9 host(s)` → `9 hosts, 0 failed`, every host on 2.1.241, and the watchdog's line
-became `aligned: 2.1.241 x9 — current with upstream 2.1.241`.
+### The weekly verify wrapper
 
 The wrapper exists for the same three reasons `monthly-update.sh` does — launchd supplies no useful
 `PATH`, no working directory and no ssh-agent — plus a fourth that is specific to a verifier: **a

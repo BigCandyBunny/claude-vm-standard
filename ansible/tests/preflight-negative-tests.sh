@@ -94,16 +94,6 @@ run_case "current check does not pass a missing repo" \
   "FAIL   golden checkout current" 1 deploy \
   -- PREFLIGHT_GOLDEN_SRC=/nonexistent-preflight-fixture
 
-# 5 — an unreachable authoring host is a failure, never a warning. The deploy
-#     playbook may warn-and-continue; the preflight's job is to say so first.
-#     PREFLIGHT_AUTHOR_HOSTS, plural: the singular became a list on 2026-08-16
-#     and this case silently stopped testing anything — it set a variable nothing
-#     read, so the default list applied and the reachable laptop passed. Caught
-#     the moment the suite was wired into a target.
-run_case "unreachable authoring host fails" \
-  "FAIL   authoring host reachable" 1 deploy \
-  -- PREFLIGHT_AUTHOR_HOSTS=no-such-host.invalid
-
 # 6 — the inventory floor fires on count, not on the command succeeding. This is
 #     the empty-inventory hazard: `no hosts matched` exits 0 and patches nothing.
 run_case "inventory floor fires on host count" \
@@ -171,6 +161,28 @@ run_case "a locally modified settings.json still passes" \
   -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
      PREFLIGHT_AUTHOR_HOSTS=localhost \
      PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
+
+# 11 — an unreachable authoring host is a WARN, not a FAIL (2026-09-25). A
+#      closed laptop (bb-laptop, .16) held every deploy red for days while it
+#      could hold nothing: the deploy playbook already warns and continues on an
+#      unreachable author host, and the daily watchdog still fails on it, so the
+#      machine stays covered. What preflight must not do is let a reachable
+#      host with unpushed work through -- cases 9 and 12 hold that.
+run_case "unreachable authoring host warns and does not block" \
+  "WARN   authoring host reachable (no-such-host.invalid)" 0 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=no-such-host.invalid,localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
+
+# 12 — the warning must not swallow a real finding on another author host.
+mkdir -p "$FIXTURES/author/skills/graphify"
+printf 'a whole skill\n' >"$FIXTURES/author/skills/graphify/SKILL.md"
+run_case "a warned host does not hide unpushed work elsewhere" \
+  "FAIL   no unpushed standard here" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=no-such-host.invalid,localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
+rm -rf "$FIXTURES/author/skills"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
