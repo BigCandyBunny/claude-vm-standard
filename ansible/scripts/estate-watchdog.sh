@@ -131,8 +131,8 @@ VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # because a guard pointed at a machine nobody edits reports green for ever.
 STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-bb-laptop,localhost}"
 # Per-machine by design and therefore permanently dirty: settings.json carries
-# permissions.defaultMode and effortLevel, which the deploy deliberately never
-# ships (verify.yml asserts permissions is null on every VM). Counting it would
+# permissions.defaultMode, which the deploy deliberately never ships
+# (verify.yml asserts permissions is null on every VM). Counting it would
 # make this check red for ever, and house/enforcement.md is explicit that a
 # guard which cries wolf gets muted.
 STANDARD_EXEMPT="${WATCHDOG_STANDARD_EXEMPT:-settings.json}"

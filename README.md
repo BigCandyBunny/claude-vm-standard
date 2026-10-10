@@ -46,7 +46,8 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `CLAUDE.md` — Tier 0, backed up on every change.
 - `house/` — Tier 1, **mirrored** (`delete: true`, so removals propagate).
 - `hooks/guard.py` — the enforcement engine, mirrored.
-- `skills/` — the user-global set (`adversary`, `sdd-start`, `storm-research`), mirrored.
+- `skills/` — the user-global set (`adversary`, `ci-standard`, `code-challenge`, `sdd-start`,
+  `storm-research`), mirrored.
   Project-local `<repo>/.claude/skills` is never touched.
 - `agents/` — `adversary`, `builder`, `scout`, `vue-adversary`, **additive**: each VM's own agents
   stay.
@@ -54,12 +55,22 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   path-key rule that decides whether a note actually loads.
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM
-  already has (`combine(recursive=True)`), so local keys survive. `settings.local.json` untouched.
+  already has by `ansible/files/merge_settings.py`, so local keys survive. `settings.local.json`
+  untouched. It sets `model` (`claude-opus-5-5`), `effortLevel` (`medium`) and a 960 s timeout on
+  the `ci` hook, above the 900 s the gate itself is allowed.
+  **A merge can only add**, so the deploy also **prunes** what the standard has retired — the
+  explicit `settings_prune_keys` / `settings_prune_hooks` lists in the play, never a heuristic,
+  because "delete what the standard does not name" would take a host's own plugins and
+  marketplaces with it. The list exists because `.22` carried a `SessionStart` hook wired to a
+  script on no host through every deploy. Repo-specific settings belong in
+  `<repo>/.claude/settings.json` or `settings.local.json`, which the deploy never touches — with
+  one exception that is not ours to change: `autoMode` is read from user settings only, so `.22`'s
+  trade-flow block stays in its `~/.claude/settings.json` and is deliberately not pruned.
   It wires five `guard.py` modes: `tdd` on edits, `spec` / `review` / `interactive` / `ci` on Bash,
   and `context` on the prompt. **`ci` joined that list on 2026-08-24**, and its absence is worth
   recording: `ci_block` had been implemented since 2026-08-16 and wired by hand on `bb` and `.22`
   only, so on seven hosts the gate a repo declared in its own `guard.toml` had never run once. The
-  merge is recursive but not additive **within** a key — `hooks` is replaced wholesale — so the
+  merge is recursive but not additive **within** a list — each hook event's list is replaced whole — so the
   hand-wired copy on `.22` was removed by the very deploy that would have carried it, had it been
   in the standard. Anything wired on one machine is wired nowhere until it is in this file, and
   `verify.yml` now asserts the modes themselves rather than only that `PreToolUse` exists — that
@@ -80,8 +91,9 @@ toolchain only: the **shell** standard works the other way and installs what it 
 **Non-verbose, and `effortLevel: "medium"`.** Both are the intended way to run Claude Code on every
 machine this repo touches, and neither is a per-host preference to be tuned in the moment.
 
-`effortLevel` is **enforced**: `settings.standard.json` sets `"effortLevel": "medium"`, so every
-deploy merges it in and `verify.yml` would notice if a host lost the standard's settings keys.
+`effortLevel` is **enforced**: `settings.standard.json` sets `"effortLevel": "medium"`, every
+deploy merges it in, and `verify.yml` asserts the host's value equals the standard's — as it does
+for `model`. Until 2026-10-10 neither was read back, and three sources named three models.
 Medium is the working default, not a compromise — the escalation ladder in Tier 0 already says to
 reach for a heavier tool deliberately (a subagent, `/code-challenge`, a larger fan-out) rather than
 paying for depth on every turn. Raising the floor globally buys thoroughness on the routine work
@@ -94,8 +106,8 @@ diagnosing a hook or a tool call, and let it lapse. A machine left permanently v
 one line that matters in transcript noise, which is the same failure this repo keeps fixing in other
 forms: a signal that is technically present and practically invisible.
 
-If either should become an assertion rather than a convention, `verify.yml` is where it goes — it
-already parses each VM's `settings.json`.
+`claude-config/settings.json` is what the control node runs and `settings.standard.json` is what
+the VMs get. `negative-tests.sh` fails if the two disagree on any key both name.
 
 ## What it deliberately does **not** deploy
 - **`permissions`** — the laptop runs `defaultMode: "auto"`; auto-approve is a per-machine security
@@ -161,13 +173,14 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 201 checks in all:
+playbook, then the suites that need no fleet — 222 checks in all:
 
 | Suite | Covers |
 | --- | --- |
 | `test_proxmox_tag.py` | the dynamic inventory, stdlib-only |
 | `test_insights_summary.py` | the At-a-Glance extractor |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
+| `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
@@ -784,7 +797,7 @@ now declared in three files (playbook, preflight, watchdog) and `tests/authoring
 fails if they disagree.
 
 **`settings.json` is exempt** from the dirty count, on every machine. It carries
-`permissions.defaultMode` and `effortLevel`, which are per-machine choices by the same rule that
+`permissions.defaultMode`, which is a per-machine choice by the same rule that
 keeps `permissions` out of the deploy entirely — so it is legitimately dirty forever, and counting
 it would make the check red by design. `house/enforcement.md` is explicit that a guard which cries
 wolf gets muted. The exemption is one path, not a mood: real work beside it still fails.
@@ -908,7 +921,11 @@ presence is not currency. Four hosts carried the previous Tier 0 `CLAUDE.md` for
 playbook called them healthy, because every check asked whether a file *existed*, never whether it
 was the one the standard currently says. `settings.json` is excluded by design — it is merged into
 whatever the VM has, so it is never byte-identical — and `skills/` entries are directories, so they
-still get presence only.
+still get presence only. What `settings.json` gets instead is value by value: `model` and
+`effortLevel` equal the standard's, every hook timeout the standard declares is honoured, and every
+`~/.claude` script any hook on the host names exists as a regular file, whether the command spells
+the directory `~`, `$HOME` or the absolute path — the host's own hooks included, since the dangling
+one on `.22` was not the standard's. A path built at run time is beyond it: it reads the command.
 
 Each check is a defect that actually shipped. Six survived the 2026-07-31 migration only because
 nothing looked.
@@ -919,7 +936,7 @@ It runs `verify.yml` itself against the fixture rather than a copy of its assert
 cannot drift from what they test.
 
 ```
-ansible/tests/negative-tests.sh    # 6 passed, 0 failed
+ansible/tests/negative-tests.sh    # 16 passed, 0 failed
 ```
 
 Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose

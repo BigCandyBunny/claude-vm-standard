@@ -11,13 +11,15 @@
 #
 # Coverage stops at the toolchain check: verify.yml fails fast, and asserting
 # ruff/pyright in a login zsh cannot pass on the control node, which is neither
-# an authoring machine nor a VM. Cases 1-5 all run before that point.
+# an authoring machine nor a VM. Every case here runs before that point.
 #
 # Usage: ansible/tests/negative-tests.sh
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
-GOLDEN="${HOME}/Claude-Workspace/sources/claude-config"
+# Overridable so a change to the standard can be tested against a checkout that
+# holds it before the control node has pulled — same idea as PREFLIGHT_GOLDEN_SRC.
+GOLDEN="${NEGATIVE_GOLDEN_SRC:-${HOME}/Claude-Workspace/sources/claude-config}"
 FIXTURE="$(mktemp -d)/claude"
 PASS=0
 FAIL=0
@@ -35,7 +37,7 @@ build_fixture() {
     || touch "$FIXTURE/statusline-command.sh"
   cp "$GOLDEN"/house/*.md          "$FIXTURE/house/"
   cp "$GOLDEN"/agents/*.md         "$FIXTURE/agents/"
-  for s in adversary code-challenge sdd-start storm-research; do
+  for s in adversary ci-standard code-challenge sdd-start storm-research; do
     cp -R "$GOLDEN/skills/$s" "$FIXTURE/skills/$s"
   done
   cp "$GOLDEN"/commands/*.md       "$FIXTURE/commands/"
@@ -48,6 +50,7 @@ run_case() {
   out=$(ansible-playbook verify.yml \
           -e verify_hosts=localhost \
           -e "claude_home=$FIXTURE" \
+          -e "golden_src=$GOLDEN" \
           -i localhost, -c local 2>&1)
   rc=$?
 
@@ -149,6 +152,120 @@ for group in s["hooks"]["PreToolUse"]:
 json.dump(s, open(p, "w"), indent=2)
 DROP_CI
 run_case "a guard mode the standard wires but the host does not is caught" "does not wire"
+
+# 9-10. The model and the effort level. Neither was asserted until 2026-10-10,
+#    when three sources named three models: the deploy forced one value and
+#    nothing ever read it back, so a host edited by hand after a deploy ran a
+#    different model from the fleet and verify called it healthy.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["model"] = "claude-opus-5"
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a host on another model is caught" "runs model"
+
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["effortLevel"] = "high"
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a host on another effort level is caught" "effortLevel on"
+
+# 11. The ci hook without its timeout. guard.py ci runs the repo's gate for up to
+#    900 s; under Claude Code's shorter default the hook is killed first and the
+#    push is blocked blaming the gate. "ci is wired" (case 8) is true of that host.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+for group in s["hooks"]["PreToolUse"]:
+    for h in group["hooks"]:
+        h.pop("timeout", None)
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a hook that lost its timeout is caught" "shorter timeout"
+
+# 12. A hook wired to a script that is not there. Measured on vm-222 on
+#    2026-10-10: SessionStart -> hooks/herdr-agent-state.sh, no such file, and the
+#    superset check on guard modes is blind to it by design.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["hooks"]["SessionStart"] = [
+    {"hooks": [{"type": "command", "command": "sh ~/.claude/hooks/herdr-agent-state.sh"}]}
+]
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a hook wired to a missing script is caught" "scripts that do not exist"
+
+# 12b-c. The same fault, spelled the two other ways a hook can name the file.
+#    A check that only knew `~/` would pass both and say "all hook scripts exist".
+for spelling in '$HOME/.claude' "$HOME/.claude"; do
+  build_fixture
+  python3 - "$FIXTURE/settings.json" "$spelling" <<'PY'
+import json, sys
+p, base = sys.argv[1:3]
+s = json.load(open(p))
+s["hooks"]["SessionStart"] = [
+    {"hooks": [{"type": "command", "command": f"sh {base}/hooks/herdr-agent-state.sh"}]}
+]
+json.dump(s, open(p, "w"), indent=2)
+PY
+  run_case "…and when it is spelled $spelling" "scripts that do not exist"
+done
+
+# 12d. A hook entry with no command (a prompt hook) must not turn the report into
+#    a Jinja error: the dangling script beside it still has to be named.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["hooks"]["SessionStart"] = [
+    {"hooks": [{"type": "prompt", "prompt": "hello"},
+               {"type": "command", "command": "sh ~/.claude/hooks/herdr-agent-state.sh"}]}
+]
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a commandless hook does not hide a missing script" "scripts that do not exist"
+
+# 13. The two settings files. settings.standard.json is what the VMs get and
+#    claude-config/settings.json is what the control node runs; nothing tied them
+#    together, which is how the model came to have three values. Every key BOTH
+#    name must be equal. Not a verify.yml case — it compares two files.
+if out=$(python3 - files/settings.standard.json "$GOLDEN/settings.json" <<'PY'
+import json, sys
+
+def differ(a, b, path=""):
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [d for k in sorted(a.keys() & b.keys()) for d in differ(a[k], b[k], f"{path}.{k}")]
+    return [] if a == b else [f"{path.lstrip('.')}: {json.dumps(a)} != {json.dumps(b)}"]
+
+standard, golden = (json.load(open(p)) for p in sys.argv[1:3])
+shared = standard.keys() & golden.keys()
+if not shared:
+    sys.exit("the two files share no key: nothing was compared")
+found = differ(standard, golden)
+print("\n".join(found))
+sys.exit(1 if found else 0)
+PY
+); then
+  printf 'PASS  settings.standard.json agrees with %s/settings.json\n' "$GOLDEN"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  settings.standard.json disagrees with %s/settings.json\n' "$GOLDEN"
+  printf '      %s\n' "$out"
+  FAIL=$((FAIL + 1))
+fi
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

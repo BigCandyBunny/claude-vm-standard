@@ -32,11 +32,25 @@
     # tests/authoring-host-tests.sh fails if the three disagree.
     golden_author_hosts: "bb-laptop,localhost"
     # Per-machine and permanently dirty by design — settings.json holds
-    # permissions.defaultMode and effortLevel, which this play deliberately does
-    # not ship (verify.yml asserts permissions is null on every VM).
+    # permissions.defaultMode, which this play deliberately does not ship
+    # (verify.yml asserts permissions is null on every VM).
     golden_author_exempt: "settings.json"
     # Escape hatch for a deliberate deploy of an older state: -e allow_stale_source=true
     allow_stale_source: false
+    # What the standard has RETIRED. A merge can only add, so without this list a
+    # host keeps for ever whatever it was once given. Explicit on purpose: "prune
+    # what the standard does not name" would take each host's own plugins and
+    # marketplaces with it. merge_settings.py refuses an entry that matches
+    # something the standard ships.
+    #   herdr-agent-state.sh  a SessionStart hook on vm-222 wired to a script that
+    #                         exists on no host.
+    # NOT on the list: vm-222's `autoMode` block. It names trade-flow's ports and
+    # reads as repo-specific, but Claude Code takes autoMode from user settings
+    # only — never from a project's .claude/settings.json or settings.local.json
+    # (so a checked-in repo cannot grant itself trust). Pruning it would have
+    # removed the only place it can live.
+    settings_prune_keys: []
+    settings_prune_hooks: [herdr-agent-state.sh]
 
   pre_tasks:
     - name: Stat the golden checkout on the control node
@@ -378,11 +392,21 @@
     # ── settings.json: merge the shared keys, keep every local one ───────────
     # settings.standard.json deliberately omits permissions/theme/tui/notifications —
     # auto-approve is a per-machine security choice and must not be pushed.
+    # Absent and unreadable are different answers. Until 2026-10-10 the slurp
+    # below carried `failed_when: false` and ANY failure became {}, so a
+    # settings.json the play could not read was one step from being replaced by
+    # the standard alone — every host-only key gone, reported as a clean change.
+    # Only "does not exist" is {} now; anything else fails the host.
+    - name: Stat the VM's existing settings.json
+      ansible.builtin.stat:
+        path: "{{ claude_home }}/settings.json"
+      register: vm_settings_stat
+
     - name: Read the VM's existing settings.json
       ansible.builtin.slurp:
         src: "{{ claude_home }}/settings.json"
       register: vm_settings_raw
-      failed_when: false
+      when: vm_settings_stat.stat.exists
       changed_when: false
 
     # Compare the parsed objects, not the text: Claude Code rewrites settings.json
@@ -390,17 +414,34 @@
     - name: Parse the current and the merged settings
       ansible.builtin.set_fact:
         vm_settings: >-
-          {{ (vm_settings_raw.content is defined)
+          {{ vm_settings_stat.stat.exists
              | ternary(vm_settings_raw.content | default('e30=') | b64decode | from_json, {}) }}
-        standard_settings: "{{ lookup('file', 'files/settings.standard.json') | from_json }}"
 
-    - name: Merge the standard into the VM's settings
+    # files/merge_settings.py, on the control node: the merge is a pure function
+    # with its own tests (tests/test_merge_settings.py), and it prunes — which
+    # the `combine(recursive=True)` it replaced could not. Settings that are not
+    # JSON fail the parse above; JSON that is not an object fails here. Neither
+    # reaches the write.
+    - name: Merge the standard into the VM's settings and prune what it retired
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', playbook_dir ~ '/files/merge_settings.py',
+              '--standard', playbook_dir ~ '/files/settings.standard.json']
+             + (settings_prune_keys | map('regex_replace', '^', '--prune-key=') | list)
+             + (settings_prune_hooks | map('regex_replace', '^', '--prune-hook=') | list) }}
+        stdin: "{{ vm_settings | to_json }}"
+      delegate_to: localhost
+      register: merged_settings_raw
+      changed_when: false
+      check_mode: false
+
+    - name: Write the merged settings
       ansible.builtin.copy:
-        content: "{{ vm_settings | combine(standard_settings, recursive=True) | to_nice_json }}"
+        content: "{{ merged_settings_raw.stdout | from_json | to_nice_json }}"
         dest: "{{ claude_home }}/settings.json"
         mode: "0644"
         backup: true
-      when: (vm_settings | combine(standard_settings, recursive=True)) != vm_settings
+      when: (merged_settings_raw.stdout | from_json) != vm_settings
 
     # ── The plugin referenced by enabledPlugins ─────────────────────────────
     # Use the path the probe actually found: the CLI is the native installer

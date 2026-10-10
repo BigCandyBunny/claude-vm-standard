@@ -34,14 +34,17 @@
     # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
     # resolves to nothing without an error — the repo loses its baseline silently.
     house_modules:
+      - agents.md
+      - ci.md
       - data.md
       - enforcement.md
+      - fleet.md
       - git.md
       - python.md
       - sdd.md
       - typescript.md
       - verification.md
-    golden_skills: [adversary, code-challenge, sdd-start, storm-research]
+    golden_skills: [adversary, ci-standard, code-challenge, sdd-start, storm-research]
     # Slash commands are MIRRORED (delete: true), so unlike skills/ they get the
     # byte-identical check as well as the presence one. /sprint not existing on a
     # host is silent in the worst way: the command simply is not offered, and the
@@ -55,6 +58,10 @@
       - challenge-ops.md
       - challenge-runner.md
       - challenge-security.md
+      - jr-dissemination.md
+      - jr-innovation.md
+      - jr-marketing.md
+      - jr-orchestrator.md
       - scout.md
       - vue-adversary.md
 
@@ -190,6 +197,18 @@
     - name: Parse it
       ansible.builtin.set_fact:
         vm_settings: "{{ settings_raw.content | b64decode | from_json }}"
+        standard_settings: "{{ lookup('file', 'files/settings.standard.json') | from_json }}"
+
+    # Every command hook the host wires, once, for the checks below. Guarded on
+    # both attributes: a group with no `hooks` list or a prompt hook with no
+    # `command` is legal settings, and unguarded it turned each of those checks
+    # into a Jinja error instead of its own message.
+    - name: List the host's command hooks
+      ansible.builtin.set_fact:
+        vm_command_hooks: >-
+          {{ (vm_settings.hooks | default({}, true)) | dict2items | map(attribute='value')
+             | flatten | selectattr('hooks', 'defined') | map(attribute='hooks') | flatten
+             | selectattr('command', 'defined') | list }}
 
     # D2 from the migration: auto-approve is a per-machine security decision and
     # is never pushed. A non-null value here means something overwrote that.
@@ -246,9 +265,7 @@
         standard_commands: >-
           {{ standard_settings.hooks | dict2items | map(attribute='value') | flatten
              | map(attribute='hooks') | flatten | map(attribute='command') | list }}
-        vm_commands: >-
-          {{ (vm_settings.hooks | default({})) | dict2items | map(attribute='value') | flatten
-             | map(attribute='hooks') | flatten | map(attribute='command') | list }}
+        vm_commands: "{{ vm_command_hooks | map(attribute='command') | list }}"
         standard_modes: >-
           {{ standard_commands | select('search', 'guard\.py')
              | map('regex_replace', '.*guard\.py\s+(\w+).*', '\1') | unique | sort }}
@@ -270,6 +287,111 @@
         success_msg: "PostToolUse reads .tool_input.file_path from stdin."
       vars:
         post_hook: "{{ vm_settings.hooks.PostToolUse[0].hooks[0].command }}"
+
+    # ── The values the deploy forces, read back ──────────────────────────────
+    # The merge writes model and effortLevel on every run and until 2026-10-10
+    # nothing read them back. Three sources then named three models, and a host
+    # edited by hand after a deploy would have run its own model under a green
+    # verify. Compared with settings.standard.json, never a literal here: one
+    # place says what the standard is.
+    - name: Assert the host runs the standard's model
+      ansible.builtin.assert:
+        that: vm_settings.model | default('unset') == standard_settings.model
+        fail_msg: >-
+          {{ inventory_hostname }} runs model {{ vm_settings.model | default('unset') }},
+          the standard is {{ standard_settings.model }}.
+          Re-run deploy-claude-standard.yml.
+        success_msg: "model is {{ standard_settings.model }}."
+
+    - name: Assert the host runs the standard's effort level
+      ansible.builtin.assert:
+        that: vm_settings.effortLevel | default('unset') == standard_settings.effortLevel
+        fail_msg: >-
+          effortLevel on {{ inventory_hostname }} is
+          {{ vm_settings.effortLevel | default('unset') }}, the standard is
+          {{ standard_settings.effortLevel }}. Re-run deploy-claude-standard.yml.
+        success_msg: "effortLevel is {{ standard_settings.effortLevel }}."
+
+    # `guard.py ci` runs a repo's gate for up to 900 s. Without a hook timeout
+    # above that, Claude Code kills the hook first and the push is refused with
+    # the gate blamed. "ci is wired" is true of such a host, so the modes check
+    # above cannot see it. The first assert is there so this cannot pass
+    # vacuously the day the standard stops declaring any timeout at all.
+    - name: Assert every hook timeout the standard declares is honoured here
+      ansible.builtin.assert:
+        that:
+          - timed_hooks | length > 0
+          - short_hooks | length == 0
+        fail_msg: >-
+          {% if timed_hooks | length == 0 %}settings.standard.json declares no hook
+          timeout, so there was nothing to compare — this check would pass on any
+          host.{% else %}Hooks on {{ inventory_hostname }} with a shorter timeout
+          than the standard, or none: {{ short_hooks | join(' | ') }}.
+          Re-run deploy-claude-standard.yml.{% endif %}
+        success_msg: "{{ timed_hooks | length }} hook timeout(s) match the standard."
+      vars:
+        timed_hooks: >-
+          {{ standard_settings.hooks | dict2items | map(attribute='value') | flatten
+             | map(attribute='hooks') | flatten | selectattr('timeout', 'defined') | list }}
+        # EVERY entry with that command, not the first: the same hook wired
+        # twice, once with its timeout and once without, is still a hook that
+        # gets killed early.
+        short_hooks: >-
+          {%- set out = [] -%}
+          {%- for s in timed_hooks -%}
+          {%- set m = vm_command_hooks | selectattr('command', 'equalto', s.command) | list -%}
+          {%- if m | length == 0
+                or (m | map(attribute='timeout') | map('default', 0) | map('int') | min)
+                   < (s.timeout | int) -%}
+          {%- set _ = out.append(s.command) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    # A hook wired to a script that is not there. The modes check is superset-only
+    # on purpose, so a host's EXTRA hook is never looked at — and vm-222 carried
+    # SessionStart -> hooks/herdr-agent-state.sh, no such file, through every
+    # deploy and every verify. This reads every hook the host has, not just the
+    # standard's, and the length assert keeps it from passing on a host whose
+    # hooks could not be read at all.
+    #
+    # Three spellings of the same directory — `~`, `$HOME` / `${HOME}`, and the
+    # absolute path — because a check that knew only `~/` passed the other two
+    # and said so. A sentence-ending dot is not part of a filename, and the
+    # target must be a regular FILE: `~/.claude/hooks/$NAME.sh` otherwise stats
+    # `hooks/`, which exists. What this still cannot see is a path built at run
+    # time; it reads the command, it does not run it.
+    - name: Stat every ~/.claude script the host's hooks call
+      ansible.builtin.stat:
+        path: "{{ claude_home }}/{{ item }}"
+      loop: >-
+        {{ vm_command_hooks | map(attribute='command')
+           | map('regex_findall',
+                 '(?:~|\$HOME|\$\{HOME\}|' ~ (ansible_user_dir | regex_escape) ~ ')/\.claude/([\w./-]+)')
+           | flatten | map('regex_replace', '\.+$', '') | unique | list }}
+      register: hook_scripts
+      changed_when: false
+
+    - name: Assert no hook is wired to a missing script
+      vars:
+        present: >-
+          {{ hook_scripts.results | selectattr('stat.isreg', 'defined')
+             | selectattr('stat.isreg') | map(attribute='item') | list }}
+        absent: "{{ hook_scripts.results | map(attribute='item') | difference(present) }}"
+      ansible.builtin.assert:
+        that:
+          - hook_scripts.results | length > 0
+          - absent | length == 0
+        fail_msg: >-
+          {% if hook_scripts.results | length == 0 %}No hook on
+          {{ inventory_hostname }} names a script under ~/.claude, so nothing was
+          checked — the standard wires guard.py, so this host's hooks are not the
+          standard's.{% else %}Hooks on {{ inventory_hostname }} call scripts that
+          do not exist: {{ absent | join(', ') }}. Each fires on its event and
+          fails every time. Remove it from settings.json, or add it to
+          settings_prune_hooks in deploy-claude-standard.yml.{% endif %}
+        success_msg: >-
+          All {{ hook_scripts.results | length }} hook script(s) exist.
 
     # ── The toolchain, in a login shell ──────────────────────────────────────
     # Bare `command -v` is not a valid test. The hooks run in whatever shell
@@ -298,7 +420,7 @@
              | map(attribute='item') | join(', ') }}.
           The hooks call these by bare name, so they will silently no-op.
           Check the PATH line in ~/.zprofile, or rebuild from Proxmox template 8003.
-        success_msg: "All 7 tools resolve in a login zsh."
+        success_msg: "All {{ login_shell_probe.results | length }} tools resolve in a login zsh."
 
     - name: Assert guard.py runs clean
       ansible.builtin.command:

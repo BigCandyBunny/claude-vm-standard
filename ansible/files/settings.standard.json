@@ -1,5 +1,5 @@
 {
-  "model": "claude-opus-5",
+  "model": "claude-opus-5-5",
   "hooks": {
     "PreToolUse": [
       {
@@ -28,7 +28,8 @@
           },
           {
             "type": "command",
-            "command": "python3 ~/.claude/hooks/guard.py ci"
+            "command": "python3 ~/.claude/hooks/guard.py ci",
+            "timeout": 960
           }
         ]
       }

@@ -1,6 +1,8 @@
 @~/.claude/house/python.md        uv-only, ruff/pyright/pytest, style, the silent-success bug class
 @~/.claude/house/git.md           commit format, never mention AI, README sync
 @~/.claude/house/verification.md  evidence before assertions
+@~/.claude/house/agents.md        the roster, model tiers, background-work reporting
+@~/.claude/house/fleet.md         inventory, preflight, plan-first
 
 # claude-vm-standard
 
@@ -49,6 +51,7 @@ ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
 ansible/harden-ssh.yml               # key-only sshd; serial:1, asserts what the host OFFERS
 ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM
+ansible/files/merge_settings.py      # that merge, and the prune of what the standard retired; runs on bb
 ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
 ansible/files/starship.standard.toml # the prompt config nine of eleven hosts agreed on
 ansible/files/micro-settings.standard.json
@@ -62,14 +65,14 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 13 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 14 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the thirteen suites
-that need no fleet — 201 checks. A suite belongs in `check` when it can build its own fixture;
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the fourteen suites
+that need no fleet — 222 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -90,7 +93,8 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
-ansible/tests/negative-tests.sh                        # 5 tests; breaks a fixture, asserts verify catches it
+ansible/tests/negative-tests.sh                        # 16 tests; breaks a fixture, asserts verify catches it
+python3 -m pytest ansible/tests/test_merge_settings.py # 21 tests; the settings merge, the prune, and the play's wiring
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
