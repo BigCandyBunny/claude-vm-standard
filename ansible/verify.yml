@@ -34,7 +34,6 @@
     # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
     # resolves to nothing without an error — the repo loses its baseline silently.
     house_modules:
-      - agents.md
       - ci.md
       - data.md
       - enforcement.md

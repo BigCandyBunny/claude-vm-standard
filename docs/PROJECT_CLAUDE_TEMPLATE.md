@@ -21,7 +21,6 @@ deviation in §3).
 @~/.claude/house/enforcement.md   the hooks — only for repos with .claude/guard.toml
 @~/.claude/house/typescript.md    only for repos with a TS/Vue frontend
 @~/.claude/house/ci.md            the gate contract — only for repos with a [ci] section
-@~/.claude/house/agents.md        the roster, model tiers, background-work reporting
 @~/.claude/house/fleet.md         inventory, preflight, plan-first — only for repos that touch hosts
 
 # <repo name>
@@ -54,8 +53,8 @@ Keep this section empty if there are none. Every entry names the module it overr
   The exception is `autoMode`: Claude Code reads it from user settings only, never from a project
   file, so a repo's auto-mode rules have to live in `~/.claude/settings.json` on the host that
   runs it — the deploy's merge leaves them alone.
-- **Since 2026-10-10 Tier 0 no longer carries the agent roster or the fleet rules.** A repo that
-  wants either imports `agents.md` / `fleet.md`; without the import the agents still run, the prose
-  about them does not load.
+- **Since 2026-10-10 Tier 0 no longer carries the fleet rules.** A repo whose work reaches a host
+  imports `fleet.md`. The agent roster needs no import at all: Claude Code reads each agent's
+  description and model from its own frontmatter in `~/.claude/agents/`.
 
 Converting the remaining repos to this template is a separate task; it is not done by the deploy.

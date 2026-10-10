@@ -1,7 +1,6 @@
 @~/.claude/house/python.md        uv-only, ruff/pyright/pytest, style, the silent-success bug class
 @~/.claude/house/git.md           commit format, never mention AI, README sync
 @~/.claude/house/verification.md  evidence before assertions
-@~/.claude/house/agents.md        the roster, model tiers, background-work reporting
 @~/.claude/house/fleet.md         inventory, preflight, plan-first
 
 # claude-vm-standard
