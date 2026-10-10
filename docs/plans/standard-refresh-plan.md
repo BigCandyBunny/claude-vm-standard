@@ -134,3 +134,58 @@ and never `settings.local.json`; host-only top-level keys not on the prune list 
 asserts; second deploy `changed=0`; on `.22` `jq '.model,.effortLevel,.autoMode,.hooks.SessionStart'`
 returns `claude-opus-5-5`, `medium`, `null`, `null`; `wc -l ~/.claude/CLAUDE.md` ≈ 100; `/memory` in
 this repo shows `house/fleet.md` and `house/agents.md` loaded.
+
+## Outcome — 2026-10-10
+
+Merged: claude-config #8 (guard brief fix) and #9 (settings, Tier 0, house modules) → `d4cd2ca`;
+claude-vm-standard #45 → `bea2c5d`. Preflight 19/19 before the first host was touched.
+
+| Step | Hosts | Result |
+| --- | --- | --- |
+| a | bb | golden checkout and `~/.claude` at `d4cd2ca`; `model` `claude-opus-5-5`, `effortLevel` `medium` |
+| c | vm-420 (.20) | deploy `changed=4 failed=0`; verify claude play `ok=31 failed=0`; redeploy `changed=0` |
+| d | vm-222 (.22) | deploy `changed=4 failed=0`; verify claude play `ok=31 failed=0`; redeploy `changed=0` |
+| e | all nine | deploy `failed=0` (seven hosts `changed=4`); redeploy `changed=0` on all nine |
+
+On vm-222 the only semantic change to `settings.json` was the removal of
+`hooks.SessionStart` → `bash '/home/leif/.claude/hooks/herdr-agent-state.sh' session`. `autoMode`,
+`extraKnownMarketplaces` and every other host key survived. The graphify block is gone from its
+`CLAUDE.md` (146 lines, byte-identical to golden).
+
+Verify baseline before the deploy: 9/9 failed on `house/agents.md, house/fleet.md` missing. It fails
+fast there, so it never reached the byte-identity check and the claim that vm-222 drifted on
+`CLAUDE.md` and `hooks/guard.py` stays UNVERIFIED by verify itself — the deploy reported both as
+changed on vm-222, which is consistent with it.
+
+### Closed the same evening
+
+After step e the full `verify.yml` was 8/9: vm-222 failed the shell play, because its `~/.zshrc`
+carried one line the standard did not, `export XDG_RUNTIME_DIR=/run/user/$(id -u)`, mtime
+2026-10-07. Not caused by this rollout and not touched by it. The line was adopted into
+`files/zshrc.standard` (#47), which made the file byte-identical to vm-222's.
+
+| Step | Hosts | Result |
+| --- | --- | --- |
+| shell canary | vm-420 (.20) | `provision-shell.yml` `failed=0`; verify shell play `failed=0`; `XDG_RUNTIME_DIR=/run/user/1000`, directory exists |
+| shell fleet | all nine | `provision-shell.yml` `failed=0` |
+| verify | all nine | full `verify.yml` exit 0, `failed=0` on all nine |
+| f | bb | `launchctl kickstart -k gui/$(id -u)/no.justresults.vm-verify` → `~/.vm-verify-status`: `OK 2026-10-10 21:44 · 9 hosts, 0 failed` |
+
+The hosts were provisioned from the #47 branch. Until #47 is on `main`, a verify run from a `main`
+checkout fails all nine on `.zshrc`.
+
+### Not closed
+
+- Tier 0 is 146 lines against a target of about 100.
+- `make check-all` not run on bb: `claude-version-tests.sh` and `insights-negative-tests.sh` outstanding.
+- Phase 3's plan text above still says `autoMode` is pruned and moved into trade-flow. It was not; see
+  "Assumptions".
+- **Phase 4 not done, deliberately.** Nothing was pushed to trade-flow:
+  - the IBKR timetable rule is already an active sprint there, `specs/037-ibkr-schedule-guard`
+    (log entries dated 2026-10-10), as a guard rather than prose;
+  - "sdb is spinning ZFS" cannot be measured from the guest. On vm-222 (`vbtpro.home`, `kvm`)
+    `lsblk -d -o NAME,ROTA` reports `sdb` as a 500G QEMU disk with `ROTA=0`, and there is no `zpool`.
+    Whatever is spinning is under the hypervisor, so the sentence as Insights worded it would teach
+    the wrong check;
+  - trade-flow's own CLAUDE.md requires a spec before a change and has Leif open its PRs.
+  What remains for that repo is one line: `@~/.claude/house/agents.md`.
