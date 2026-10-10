@@ -1,5 +1,6 @@
 export STARSHIP_CONFIG=~/.config/starship.toml
 export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
 # Load Starship
 eval "$(starship init zsh)"
