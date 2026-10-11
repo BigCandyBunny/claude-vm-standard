@@ -44,6 +44,7 @@ test:
 	ansible/tests/env-file-tests.sh
 	ansible/tests/watchdog-catchup-tests.sh
 	ansible/tests/aios-backup-pull-tests.sh
+	ansible/tests/watchdog-digest-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

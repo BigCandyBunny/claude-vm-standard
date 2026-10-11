@@ -197,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 276 checks in all:
+playbook, then the suites that need no fleet — 284 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -218,6 +218,7 @@ playbook, then the suites that need no fleet — 276 checks in all:
 | `env-file-tests.sh` | the control node's `.env`: the loader, the loud check, and one name per value |
 | `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
 | `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
+| `watchdog-digest-tests.sh` | the Hermes side of the watchdog: yesterday's report is stale, this morning's is not |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
@@ -632,6 +633,14 @@ minutes for the network and runs the full watchdog. It is a separate agent becau
 apart. What it does **not** do is make Hermes speak: the digest reads the report at 07:00 UTC only,
 so a catch-up after that hour refreshes the report and the findings state but reaches the phone the
 next morning, if at all.
+
+**What Hermes says when the morning's run did not arrive.** `hermes-watchdog-digest.sh` on vm-225
+calls the report stale once it is more than **6 hours** old (30 until 2026-10-11). A report that
+arrived this morning is 1 h 20 to 2 h 20 old when the digest reads it, so six leaves room for a late
+run and none for yesterday's. At 30 a single missed morning was invisible: yesterday's report, 26 h
+old, was read as today's — silence if it was clean, yesterday's findings re-sent if it was not. A
+bound wider than the interval between runs only fires on the second miss. The stale message now
+carries the two commands to run on bb.
 
 **It must not report its own history** (added 2026-08-25). On that morning the report carried
 3 PROBLEMs and there was one fault. Two lines were the *previous Monday's* vm-222 failure — read

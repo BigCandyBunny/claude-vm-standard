@@ -64,8 +64,8 @@ ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull), 06:12 and at login; bb pulls, vm-428 never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
-ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 19 suites in the gate, 3 more in check-fleet
+ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
+ansible/tests/                       # 20 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -73,7 +73,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 276 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 284 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -107,6 +107,7 @@ ansible/tests/insights-negative-tests.sh               # 9 tests; the insights r
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source
+ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
 
@@ -139,7 +140,8 @@ mtime and rsync would otherwise report a change over nothing.
   check.
 - **launchd catches up after sleep, not after a power-off.** A missed `StartCalendarInterval` job
   runs at next wake; after a shutdown it does not run at all. bb was off over 06:40 on 2026-10-11
-  and the watchdog was simply skipped, inside Hermes's 30 h staleness bound, so nothing said so.
+  and the watchdog was simply skipped, inside Hermes's 30 h staleness bound, so nothing said so
+  (the bound is 6 h now: a bound wider than the interval between runs only fires on the second miss).
   `estate-watchdog-catchup` covers the watchdog (`--if-missed`, at login), and `aios-backup-pull`
   and `vm-verify` also run at load — idempotent, so they need no missed-slot decision, only a
   bounded wait (for the source, and for the inventory). `vm-update` and `claude-insights` have no
