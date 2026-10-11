@@ -74,7 +74,11 @@ DAILY='    <key>StartCalendarInterval</key>
 epoch() {
   local e
   e=$(date -d "$1" +%s 2>/dev/null)
-  [[ "$e" == <-> ]] || e=$(date -j -f '%Y-%m-%d %H:%M' "$1" +%s 2>/dev/null)
+  # With the seconds spelled out. BSD date fills any field the format does not
+  # name from the CURRENT clock, so '%H:%M' alone gave two stamps a day apart
+  # 86399 s between them whenever a second ticked between the two calls, and
+  # "a day-old finding reads REPEAT" read NEW — about one run in eight.
+  [[ "$e" == <-> ]] || e=$(date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null)
   [[ "$e" == <-> ]] || { print -r -- "cannot parse '$1'" >&2; exit 1; }
   print -r -- "$e"
 }
