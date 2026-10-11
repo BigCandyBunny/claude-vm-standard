@@ -174,6 +174,8 @@ run_wrapper() {
   VM_VERIFY_ANSIBLE_DIR="$TMP/ansible" \
   VM_VERIFY_STATUS="$TMP/.wrapper-status" \
   VM_VERIFY_LOG="$TMP/wrapper.log" \
+  VM_VERIFY_WAIT="${WRAPPER_WAIT:-0}" \
+  VM_VERIFY_WAIT_STEP=0 \
     "$WRAPPER" >/dev/null 2>&1
 }
 
@@ -243,6 +245,57 @@ if (( rc != 0 )) && [[ "$st" == FAIL* ]]; then
   ok "a bad recap under a zero exit code still fails the run ($st)"
 else
   bad "rc=0 with a bad recap" "rc=$rc status=$st"
+fi
+
+# --- 12. the run at login ---------------------------------------------------
+# launchd runs a missed Monday 05:30 at the next WAKE, and not at all after a
+# power-off — the gap that skipped the watchdog and the backup pull on
+# 2026-10-11. A verify is read-only and idempotent, so the agent simply also
+# runs at load. At login the network may not be up, and the floor above would
+# then record "inventory resolved only 0 host(s)" as the week's verdict: a
+# recorded FAIL that cannot change until the job fires again. So the wrapper
+# asks the inventory again for a bounded time before it believes an empty one.
+#
+# 12a. An inventory that is empty twice and then resolves is USED.
+{
+  print -r -- '#!/bin/sh'
+  print -r -- "n=\$(cat '$TMP/asks' 2>/dev/null || echo 0); n=\$((n+1)); echo \$n >'$TMP/asks'"
+  print -r -- "[ \$n -lt 3 ] && exit 0"
+  print -r -- "i=0; while [ \$i -lt 10 ]; do echo '  |--vm-4\$i'; i=\$((i+1)); done"
+} >"$STUBS/ansible-inventory"
+{
+  print -r -- '#!/bin/sh'
+  print -r -- "cat <<'EOF'
+$RECAP_GREEN
+EOF"
+} >"$STUBS/ansible-playbook"
+chmod +x "$STUBS/ansible-inventory" "$STUBS/ansible-playbook"
+rm -f "$TMP/asks" "$TMP/.wrapper-status"
+WRAPPER_WAIT=60 run_wrapper; rc=$?
+st=$(cat "$TMP/.wrapper-status" 2>/dev/null)
+if (( rc == 0 )) && [[ "$st" == OK* && "$(cat "$TMP/asks")" == 3 ]]; then
+  ok "an inventory that resolves during the wait is used ($st)"
+else
+  bad "inventory late" "rc=$rc asks=$(cat "$TMP/asks" 2>/dev/null) status=$st"
+fi
+
+# 12b. The agent runs at load and keeps its Monday slot.
+verdict=$(python3 - "$HERE/../scripts/no.justresults.vm-verify.plist" <<'PY'
+import plistlib, sys
+p = plistlib.load(open(sys.argv[1], "rb"))
+problems = []
+if p.get("RunAtLoad") is not True:
+    problems.append("RunAtLoad is not true")
+slot = p.get("StartCalendarInterval") or {}
+if (slot.get("Weekday"), slot.get("Hour"), slot.get("Minute")) != (1, 5, 30):
+    problems.append("the Monday 05:30 slot is gone: %r" % slot)
+print("; ".join(problems))
+PY
+)
+if [[ -z "$verdict" ]]; then
+  ok "the agent runs at load and still on Mondays at 05:30"
+else
+  bad "vm-verify plist" "$verdict"
 fi
 
 # --- 13. one run must not become two findings -----------------------------

@@ -197,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 274 checks in all:
+playbook, then the suites that need no fleet — 276 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -615,7 +615,7 @@ ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot that missed 06:40
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
-ansible/tests/vm-verify-tests.sh              # 17 tests; the weekly verify, both halves
+ansible/tests/vm-verify-tests.sh              # 19 tests; the weekly verify, both halves
 ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh         # 18 tests; unpushed standard work, and the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
@@ -983,6 +983,13 @@ The wrapper exists for the same three reasons `monthly-update.sh` does — launc
 run that reached no hosts must not report a healthy fleet.** Ansible counts "no hosts matched" as
 success, so an expired Proxmox token would otherwise produce a clean `PLAY RECAP`, exit 0, and a
 weekly all-clear about machines nothing looked at. `MIN_HOSTS=5` refuses that run and records why.
+
+**It also runs at every login.** launchd runs a missed Monday 05:30 at the next wake, not after a
+power-off — the gap that skipped the watchdog and the backup pull on 2026-10-11. A verify is
+read-only and idempotent, so the agent simply has `RunAtLoad` and no missed-slot decision. Because
+the network may not be up at login, an inventory under the floor is asked again for up to five
+minutes before it is believed; otherwise `inventory resolved only 0 host(s)` would become the week's
+recorded verdict. A dead Proxmox token still fails, five minutes later than it used to.
 
 Every run writes one line to `~/.vm-verify-status` — `OK 2026-08-16 05:31 · 10 hosts, 0 failed`, or
 `FAIL … verify exited 2; failed: vm-225, vm-229`, naming both the hosts that failed an assertion and

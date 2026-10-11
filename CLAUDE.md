@@ -62,7 +62,7 @@ ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-in
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull), 06:12 and at login; bb pulls, vm-428 never pushes
-ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
+ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
 ansible/tests/                       # 19 suites in the gate, 3 more in check-fleet
@@ -73,7 +73,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 274 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 276 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -99,7 +99,7 @@ python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings 
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
-ansible/tests/vm-verify-tests.sh                       # 17 tests; the weekly verify wrapper + the watchdog's reader
+ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 18 tests; unpushed standard work, and the one machine list
 ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
@@ -111,7 +111,7 @@ python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Gla
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:
-`no.justresults.vm-verify` (Mondays 05:30, `scripts/vm-verify.sh` → `~/.vm-verify-status`),
+`no.justresults.vm-verify` (Mondays 05:30 and at login, `scripts/vm-verify.sh` → `~/.vm-verify-status`),
 `vm-update` (monthly), `claude-insights`, `estate-watchdog` (06:40 daily), `aios-backup-pull`,
 and `estate-watchdog-catchup` (at login; runs the watchdog only if the last 06:40 slot had no run).
 
@@ -141,8 +141,9 @@ mtime and rsync would otherwise report a change over nothing.
   runs at next wake; after a shutdown it does not run at all. bb was off over 06:40 on 2026-10-11
   and the watchdog was simply skipped, inside Hermes's 30 h staleness bound, so nothing said so.
   `estate-watchdog-catchup` covers the watchdog (`--if-missed`, at login), and `aios-backup-pull`
-  also runs at load — idempotent, so it needs no missed-slot decision, only a wait for its source.
-  `vm-verify`, `vm-update` and `claude-insights` have no catch-up.
+  and `vm-verify` also run at load — idempotent, so they need no missed-slot decision, only a
+  bounded wait (for the source, and for the inventory). `vm-update` and `claude-insights` have no
+  catch-up, and should not get the same treatment: neither is idempotent.
 - **A record of a past run is not a live observation, and the report must not confuse them.** The
   mirror of the rule above: a weekly job's recorded FAIL cannot change until it fires again, so an
   unqualified daily alarm about it is the watchdog restating its own history — six mornings of

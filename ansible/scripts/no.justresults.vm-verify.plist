@@ -16,8 +16,12 @@
         <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/vm-verify.sh</string>
     </array>
 
+    <!-- Also at load. launchd runs a missed slot at WAKE, not after a
+         power-off. A verify is read-only and idempotent, so one at every login
+         only makes the status file fresher; the wrapper waits for the
+         inventory to resolve before it believes an empty one. -->
     <key>RunAtLoad</key>
-    <false/>
+    <true/>
 
     <!-- 05:30 Monday. Before the estate watchdog at 06:40, so the status file
          it reads is from this morning rather than last week; after nothing in

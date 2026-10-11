@@ -85,8 +85,27 @@ fail() {
 
 cd "$ANSIBLE_DIR" || fail "$ANSIBLE_DIR not found — nothing was verified"
 
-hosts=$(ansible-inventory --graph linux_vms 2>>"$LOG" | grep -c '^  |--' || true)
-echo "inventory resolved $hosts host(s) in linux_vms" >>"$LOG"
+# The agent also runs at load, because launchd catches up a missed Monday 05:30
+# after sleep and not after a power-off. At login the network may not be up, and
+# the floor below would then record "0 host(s)" as the week's verdict — a FAIL
+# that cannot change until the job fires again. So an inventory under the floor
+# is asked again, for a bounded time, before it is believed. A dead Proxmox
+# token still fails; it fails five minutes later than it used to.
+WAIT="${VM_VERIFY_WAIT:-300}"
+WAIT_STEP="${VM_VERIFY_WAIT_STEP:-10}"
+
+count_hosts() {
+    ansible-inventory --graph linux_vms 2>>"$LOG" | grep -c '^  |--' || true
+}
+
+hosts=$(count_hosts)
+waited=0
+while [[ "$hosts" -lt "$MIN_HOSTS" && "$waited" -lt "$WAIT" ]]; do
+    sleep "$WAIT_STEP"
+    waited=$(( waited + (WAIT_STEP > 0 ? WAIT_STEP : 1) ))
+    hosts=$(count_hosts)
+done
+echo "inventory resolved $hosts host(s) in linux_vms (waited ${waited}s)" >>"$LOG"
 [[ "$hosts" -ge "$MIN_HOSTS" ]] ||
     fail "inventory resolved only $hosts host(s), expected >= $MIN_HOSTS — refusing to run, the fleet was NOT verified"
 
