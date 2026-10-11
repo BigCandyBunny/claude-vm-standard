@@ -199,18 +199,67 @@ else
   bad "behind origin" "rc=$rc out=$out"
 fi
 
-# --- 7. an unreachable machine is not a pass ------------------------------
-# The old deploy warned and continued here, which was right for a laptop that
-# sleeps. As a DAILY check it is different: "I could not look" must never be
-# recorded as "nothing to find".
+# --- 7. a machine that is OFF is a note; one that answers and cannot be read
+#        is still a failure ------------------------------------------------
+# Until 2026-10-11 every unanswered probe was a FAIL, on the reasoning that "I
+# could not look" must never be recorded as "nothing to find". That stays true —
+# the verdict below is not a pass — but a laptop shut down for a trip was a
+# top-line PROBLEM every morning it stayed in the bag, about a machine that
+# could hold nothing anyone could reach. ssh's own 255 is the only thing
+# demoted: the host did not answer at all. A host that answers and has no
+# checkout (9), or cannot fetch (8), is a fault and stays one.
 typeset -a SSH
 ssh_stub() { return 255 }
 SSH=(ssh_stub)
 out=$(check_standard_pushed some-host); rc=$?
-if (( rc != 0 )) && [[ "$out" == *unreachable* || "$out" == *could\ not* ]]; then
-  ok "an unreachable machine fails rather than passing quietly ($out)"
+if (( rc == 75 )) && [[ "$out" == *"not checked"* && "$out" == *some-host* ]]; then
+  ok "a machine that does not answer is a note, and says it was not checked ($out)"
 else
-  bad "unreachable host" "rc=$rc out=$out"
+  bad "host off" "expected rc=75 and 'not checked', got rc=$rc out=$out"
+fi
+
+ssh_stub() { return 9 }
+out=$(check_standard_pushed some-host); rc=$?
+if (( rc == 1 )) && [[ "$out" == *"no ~/.claude checkout"* ]]; then
+  ok "a machine that answers but has no checkout still fails ($out)"
+else
+  bad "no checkout" "expected rc=1, got rc=$rc out=$out"
+fi
+
+ssh_stub() { return 8 }
+out=$(check_standard_pushed some-host); rc=$?
+if (( rc == 1 )) && [[ "$out" == *"cannot reach origin"* ]]; then
+  ok "a machine that answers but cannot fetch still fails ($out)"
+else
+  bad "fetch failed" "expected rc=1, got rc=$rc out=$out"
+fi
+
+# The control node cannot be off: it is running this. No note for localhost.
+out=$(STANDARD_HOME="$TMP/no-such-dir" check_standard_pushed localhost); rc=$?
+if (( rc == 1 )); then
+  ok "localhost without a checkout fails, never a note ($out)"
+else
+  bad "localhost" "expected rc=1, got rc=$rc out=$out"
+fi
+
+# And the runner: 75 is printed as a note, counted as a check, and kept out of
+# FAILURES — which is what the report's header and the Hermes digest read.
+eval "$(sed -n '/^check() {/,/^}/p' "$WATCHDOG")"
+typeset -a FAILURES; typeset -i CHECKS=0
+note_cmd() { echo "laptop is off"; return 75 }
+fail_cmd() { echo "broken"; return 1 }
+line=$(check "a host" note_cmd)
+check "a host" note_cmd >/dev/null
+if [[ "$line" == "  note  a host — laptop is off" ]] && (( ${#FAILURES[@]} == 0 && CHECKS == 1 )); then
+  ok "the runner prints rc 75 as a note and records no failure"
+else
+  bad "runner note" "line='$line' failures=${#FAILURES[@]} checks=$CHECKS"
+fi
+check "a host" fail_cmd >/dev/null
+if (( ${#FAILURES[@]} == 1 )); then
+  ok "the runner still records every other non-zero as a failure"
+else
+  bad "runner fail" "failures=${#FAILURES[@]}"
 fi
 
 # --- 8. the probe must carry no local path --------------------------------

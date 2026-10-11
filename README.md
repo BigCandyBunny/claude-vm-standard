@@ -197,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 251 checks in all:
+playbook, then the suites that need no fleet — 256 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -854,7 +854,12 @@ asked with plain git rather than a round trip through its own sshd.
 
 An **unreachable** author host is a preflight `WARN`, not a `FAIL` (since 2026-09-25): a closed
 laptop held every deploy red for days while it could hold nothing reachable. The deploy already warns
-and continues on it, and the daily watchdog still fails on it. A reachable host with unpushed work is
+and continues on it. The daily watchdog reports it as a **note** since 2026-10-11 — in the report
+body, not in the PROBLEM count — because a laptop shut down for a trip was a top-line alarm every
+morning it stayed off. Only ssh's own failure is demoted: a host that answers and has no checkout,
+or cannot fetch, still fails, and so does anything about the control node. The cost is stated: on a
+clean day Hermes stays quiet, so a laptop that is off is visible only in the weekly heartbeat
+report. A reachable host with unpushed work is
 still a `FAIL`.
 
 The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 11

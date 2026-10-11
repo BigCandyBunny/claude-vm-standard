@@ -208,18 +208,27 @@ typeset -i CHECKS=0
 check() {
   local label="$1"; shift
   CHECKS=$((CHECKS + 1))
-  local out
-  if out=$("$@" 2>&1); then
+  local out rc
+  out=$("$@" 2>&1); rc=$?
+  if (( rc == 0 )); then
     # Print the detail on success too. Checks already return their evidence —
     # "7d: 9 visitors, 14 pageviews", "aios-2026-08-13.dump 12h", "main green
     # (CI)" — and this discarded all of it, so the report said a thing was fine
     # without ever saying what it measured. A number nobody sees is a number
     # nobody can notice halving.
     print -r -- "  ok    $label${out:+ — $out}"
-  else
-    FAILURES+=("$label — ${out:-(no output)}")
-    print -r -- "  FAIL  $label — ${out:-(no output)}"
+    return
   fi
+  # 75 (EX_TEMPFAIL) is a check saying "I could not look, and that is not a
+  # fault": printed, counted, and kept out of FAILURES, so it reaches the report
+  # body without raising the header to PROBLEM. Not a pass — the line says so.
+  # A check has to return it on purpose; no tool the checks call exits 75.
+  if (( rc == 75 )); then
+    print -r -- "  note  $label — ${out:-(no output)}"
+    return
+  fi
+  FAILURES+=("$label — ${out:-(no output)}")
+  print -r -- "  FAIL  $label — ${out:-(no output)}"
 }
 
 # --- what is NEW, what is yesterday's, and when yesterday's can clear -------
@@ -716,14 +725,24 @@ check_standard_pushed() {
     out=$("${SSH[@]}" "$host" "$probe" 2>/dev/null); rc=$?
   fi
 
-  # "I could not look" must never be recorded as "nothing to find". The deploy
-  # warns and continues here, which is right for a one-off run against a laptop
-  # that sleeps; as a DAILY check the same leniency would quietly stop covering
-  # the machine altogether.
-  (( rc == 0 )) || {
-    echo "$host unreachable, or it has no ~/.claude checkout (rc $rc)"
-    return 1
-  }
+  # "I could not look" must never be recorded as "nothing to find" — so none of
+  # these is a pass. But they are not one case. 255 is ssh itself: the machine
+  # did not answer. For a laptop that is a shut lid or a trip, it can hold
+  # nothing anyone could reach, and until 2026-10-11 it was a top-line PROBLEM
+  # every morning it stayed off. That one is a NOTE (rc 75, see check): in the
+  # report, not in the alarm. A machine that ANSWERS and cannot be read is a
+  # fault and stays a failure, and so does anything about localhost, which is
+  # running this and cannot be off.
+  if (( rc == 255 )) && [[ "$host" != "localhost" ]]; then
+    echo "$host did not answer (off, asleep or off the network) -- not checked"
+    return 75
+  fi
+  case "$rc" in
+    0) ;;
+    9) echo "$host has no ~/.claude checkout"; return 1 ;;
+    8) echo "$host cannot reach origin, so nothing was compared"; return 1 ;;
+    *) echo "$host could not be read (rc $rc)"; return 1 ;;
+  esac
 
   local robot
   local -a f

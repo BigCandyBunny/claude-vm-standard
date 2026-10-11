@@ -195,7 +195,7 @@ if want deploy; then
     else
       # Unreachable is a WARN, not a FAIL (2026-09-25): a closed laptop held
       # every deploy red for days. The deploy warns and continues on it too,
-      # and the daily watchdog still fails on it, so it stays covered.
+      # and the daily watchdog records it as a note (a FAIL until 2026-10-11).
       # Reachable-and-dirty is still a FAIL.
       CHECKS=$((CHECKS + 1))
       if out=$("${SSH[@]}" "$h" true 2>&1); then

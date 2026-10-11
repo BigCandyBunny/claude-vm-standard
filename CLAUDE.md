@@ -73,7 +73,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 251 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 256 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -101,7 +101,7 @@ ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes dig
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
 ansible/tests/vm-verify-tests.sh                       # 17 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
-ansible/tests/authoring-host-tests.sh                  # 13 tests; unpushed standard work, and the one machine list
+ansible/tests/authoring-host-tests.sh                  # 18 tests; unpushed standard work, and the one machine list
 ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
