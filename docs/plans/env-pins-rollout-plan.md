@@ -139,9 +139,69 @@ variable.
 
 ### Not closed
 
+Superseded by *Closed the same evening* and *Still open* below; kept as it stood when the rollout
+ended.
+
 - The estate watchdog has not fired with its new `control-node .env` line; next at 06:40, or
   `launchctl kickstart -k gui/$(id -u)/no.justresults.estate-watchdog`.
 - Whether the laptop has what the hooks call (`jq`, `ruff`, `pyright`, `python3` ≥ 3.11). It is
   not in `claude_vms`, so `verify.yml` never looks.
 - The stale `bb-laptop` tailnet node was removed by Leif; `tailscale status` lists only `omarchy`.
   bb reaches the laptop by LAN first and the tailnet second (`~/.ssh/config` on bb, not in this repo).
+
+### Closed the same evening
+
+- **The watchdog fired with the `.env` line.** Kickstarted at 16:30: `39 checks, 0 problems`,
+  `ok control-node .env — 7 keys, as .env.example declares`, report pushed.
+- **The laptop's toolchain.** `ruff` and `pyright` were missing; everything else resolved. Leif
+  installed both with pacman (`ruff` 0.16.6, `pyright` 1.1.412). The `PostToolUse` hook command from
+  the laptop's own `settings.json`, fed a badly formatted probe file, returned rc=0 and reformatted
+  it. The laptop's login shell is bash and zsh is not installed, so `verify.yml` and the shell
+  standard still cannot be pointed at it.
+
+### What the kickstart turned up — 2026-10-11
+
+Reading that 16:30 report against the log showed that morning's 06:40 run was missing. None of this
+was caused by the rollout; all of it was found because of it.
+
+**Measured.** bb was powered off from Sat 22:59 to Sun 10:16 (`last reboot`). The watchdog log goes
+from `[2026-10-10 06:40]` to `[2026-10-11 16:30]`. launchd runs a missed slot at the next *wake*,
+not after a power-off. The backup mirror's newest dump was 35 h old against a 36 h limit. The laptop
+had been off from Fri 16:58 to Sat 20:28 (`journalctl --list-boots`; Leif shut it down to travel),
+which is what Saturday's 06:40 report called unreachable. On vm-225 the digest cron had run at
+07:00:21 UTC, status ok, no delivery error, with the previous day's report at 26 h — inside its
+30 h bound.
+
+| PR | Change | Evidence |
+| --- | --- | --- |
+| #53 `f3e60ea` | The watchdog reports a remote author host that does not answer as a **note**, not a failure. Only ssh's own rc 255 is demoted; no checkout, a failed fetch, and anything about `localhost` still fail. | `authoring-host-tests.sh` 18 passed (was 13); a dead address gives the note, the laptop and bb give `ok … 6d13779` |
+| #54 `79c16fa` | `estate-watchdog-catchup`: a second agent, at login, runs the watchdog with `--if-missed` — a no-op unless the last 06:40 slot has no run after it. | `watchdog-catchup-tests.sh` 13 passed; at load: `a run at 16:53 covers the 06:40 slot — nothing to do`; with a report dated the day before: `running now`, `40 checks, 0 failure(s)` |
+| #55 `d2632ce` | `aios-backup-pull` also runs at load and waits up to 5 min for vm-428. Idempotent, so no missed-slot decision. | `aios-backup-pull-tests.sh` 5 passed; at load: `OK: 40 dump(s) mirrored, newest aios-2026-10-11_0317.dump` |
+| #56 `6b6ffdb` | `vm-verify` also runs at load and re-asks an inventory under the floor for up to 5 min. | `vm-verify-tests.sh` 19 passed (was 17); at load: `OK 2026-10-11 17:32 · 9 hosts, 0 failed` in about 95 s |
+| #57 `06b0241` | Hermes calls the report stale after **6 h**, not 30. Installed on vm-225 by hand. | `watchdog-digest-tests.sh` 8 passed; installed hash equals `main`; a 26-hour-old fixture on vm-225 prints `REPORT IS STALE … (limit 6h)` |
+
+`make check` went from 251 to 284 checks across the five. The three plists installed in
+`~/Library/LaunchAgents` on bb are byte-identical to `main`.
+
+**An incident, in #54.** While the catch-up's functions were still stubs, two end-to-end test cases
+ran the real watchdog with the `.env` path at `/dev/null` and pushed a report with one false finding
+(`control-node .env`) to vm-225. A true run replaced it about a minute later, before the digest's
+next read. The suite now points every write target at a fixture and the push at an unroutable
+address.
+
+### Still open
+
+- **None of the three at-login changes has been through a real reboot.** Each was exercised by
+  reloading its agent.
+- **The 6 h bound has not delivered through Telegram.** Its first cron run is 2026-10-12 07:00 UTC.
+- **What Telegram received on the morning of 2026-10-11 is unknown.** By the old script's logic the
+  previous day's findings were re-sent; Leif saw no report. Not reconciled.
+- **A catch-up does not make Hermes speak.** The digest reads the report once, at 07:00 UTC.
+- **`vm-update` and `claude-insights` have no catch-up**, deliberately: neither is idempotent.
+- **A subagent spawned from agent frontmatter** is still unmeasured against the pins, and
+  `claude-fable-5-1` was never exercised by a call.
+- **The laptop** is on Claude Code 2.1.292 with nothing updating it on a schedule, and whether that
+  binary knows `ANTHROPIC_DEFAULT_FABLE_MODEL` is unchecked.
+- **The other eight VMs' Claude logins** were not checked after vm-420's turned out to have expired.
+- `CLAUDE.md` says `insights-negative-tests.sh` has 9 tests; `make check-all` reported 5 for the
+  last fleet suite. Not looked into.
