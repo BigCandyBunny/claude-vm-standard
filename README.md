@@ -197,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 256 checks in all:
+playbook, then the suites that need no fleet — 269 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -216,6 +216,7 @@ playbook, then the suites that need no fleet — 256 checks in all:
 | `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
 | `env-file-tests.sh` | the control node's `.env`: the loader, the loud check, and one name per value |
+| `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
@@ -595,7 +596,7 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 39 things across four
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 40 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
 backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
 disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
@@ -607,15 +608,29 @@ checkout** — there is no copy step, so a `git pull` is the whole deploy:
 
 ```
 cp ansible/scripts/no.justresults.estate-watchdog.plist ~/Library/LaunchAgents/
+cp ansible/scripts/no.justresults.estate-watchdog-catchup.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.estate-watchdog-catchup.plist
 ansible/scripts/estate-watchdog.sh            # run it once and read the report
+ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot that missed 06:40
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 17 tests; the weekly verify, both halves
 ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
-ansible/tests/authoring-host-tests.sh         # 13 tests; unpushed standard work, and the one list
+ansible/tests/authoring-host-tests.sh         # 18 tests; unpushed standard work, and the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
 ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
 ```
+
+**The catch-up run.** launchd runs a missed 06:40 at the next *wake*, and not at all after a
+power-off: bb was shut down over 06:40 on 2026-10-11 and that morning's watchdog never ran, while the
+day-old report was still inside the digest's 30 h staleness bound. `estate-watchdog-catchup` is a
+second agent that fires at login and runs the same script with `--if-missed`: it does nothing if the
+last 06:40 slot already has a run after it (a manual one counts), and otherwise waits up to five
+minutes for the network and runs the full watchdog. It is a separate agent because a
+`launchctl kickstart` of the daily one must always run, and one plist cannot tell the two triggers
+apart. What it does **not** do is make Hermes speak: the digest reads the report at 07:00 UTC only,
+so a catch-up after that hour refreshes the report and the findings state but reaches the phone the
+next morning, if at all.
 
 **It must not report its own history** (added 2026-08-25). On that morning the report carried
 3 PROBLEMs and there was one fault. Two lines were the *previous Monday's* vm-222 failure — read

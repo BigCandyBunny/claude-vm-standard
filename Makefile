@@ -42,6 +42,7 @@ test:
 	ansible/tests/tradeflow-bars-tests.sh
 	ansible/tests/agent-coverage-tests.sh
 	ansible/tests/env-file-tests.sh
+	ansible/tests/watchdog-catchup-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

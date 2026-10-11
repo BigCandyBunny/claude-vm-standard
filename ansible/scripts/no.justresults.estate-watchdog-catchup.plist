@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>no.justresults.estate-watchdog-catchup</string>
+
+    <!-- The daily agent's script, with one flag. launchd runs a missed
+         StartCalendarInterval job at WAKE, not after a power-off: bb was off
+         from 2026-10-10 22:59 to 2026-10-11 10:16 and that morning's watchdog
+         simply never ran. This fires at load — login after a boot — and the
+         flag makes it a no-op unless the last 06:40 slot has no run after it.
+         A second agent rather than RunAtLoad on the daily one, because a
+         `launchctl kickstart` of the daily agent must always run. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/estate-watchdog.sh</string>
+        <string>--if-missed</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- The daily agent's log: one history of when the watchdog ran and why. -->
+    <key>StandardOutPath</key>
+    <string>/Users/leifnaess/Library/Logs/estate-watchdog.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/leifnaess/Library/Logs/estate-watchdog.log</string>
+</dict>
+</plist>

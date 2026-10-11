@@ -28,6 +28,15 @@
 
 set -u
 
+# One argument, and anything else is refused: an unrecognised flag that fell
+# through would run the full watchdog and push a report nobody asked for.
+IF_MISSED=0
+case "${1:-}" in
+  "")          ;;
+  --if-missed) IF_MISSED=1 ;;
+  *) print -r -- "unknown argument: $1 (the only one is --if-missed)" >&2; exit 2 ;;
+esac
+
 # The control node's .env, before any default below is taken: WATCHDOG_* (the
 # tests) > .env > the tracked default. launchd hands this agent no environment,
 # so without this line .env reaches a deploy typed by hand and not this.
@@ -1042,6 +1051,62 @@ check_claude_versions() {
   return 0
 }
 
+# --- the catch-up run --------------------------------------------------------
+#
+# launchd runs a missed StartCalendarInterval job when the Mac WAKES, and that
+# is the whole reason these are launchd agents and not crontab lines. It does
+# not when the Mac was powered OFF: bb was shut down from 2026-10-10 22:59 to
+# 2026-10-11 10:16, the 06:40 run never happened, nothing ran it afterwards, and
+# the day-old report was still inside Hermes's 30 h staleness bound — so the
+# phone said nothing about a watchdog that had not run.
+#
+# no.justresults.estate-watchdog-catchup fires at load (login after a boot) and
+# runs this script with --if-missed. A second agent rather than RunAtLoad on the
+# daily one, because `launchctl kickstart` of the daily agent must ALWAYS run —
+# it is the closing step of every fix — and one plist cannot tell launchd's two
+# triggers apart.
+#
+# The slot is declared here and in the daily plist; tests/watchdog-catchup-tests.sh
+# fails if they disagree, because a catch-up judging the wrong slot either never
+# fires or fires on every boot.
+SCHEDULE="${WATCHDOG_SCHEDULE:-06:40}"
+
+# last_scheduled_slot <now> — epoch of the most recent SCHEDULE at or before now.
+last_scheduled_slot() {
+  zmodload zsh/datetime
+  local now="$1" day slot
+  strftime -s day '%Y-%m-%d' "$now"
+  strftime -r -s slot '%Y-%m-%d %H:%M' "$day $SCHEDULE"
+  if (( slot > now )); then
+    # Yesterday's, found by DATE: twelve hours before today's slot is always
+    # yesterday, where subtracting 86400 is an hour out twice a year.
+    strftime -s day '%Y-%m-%d' $(( slot - 43200 ))
+    strftime -r -s slot '%Y-%m-%d %H:%M' "$day $SCHEDULE"
+  fi
+  print -r -- "$slot"
+}
+
+# missed_scheduled_run <now> <last run, 0 for never> — true when the last slot
+# has no run after it. A manual run after the slot counts: the question is
+# whether the estate was looked at, not who asked.
+missed_scheduled_run() {
+  local slot
+  slot=$(last_scheduled_slot "$1")
+  (( $2 < slot ))
+}
+
+# At login the network may not be up yet, and a watchdog that runs then reports
+# the whole estate unreachable and cannot push the report either. Bounded: when
+# it runs out the caller runs anyway, and by then the failures are real ones.
+wait_for_network() {
+  local limit="${WATCHDOG_BOOT_WAIT:-300}" waited=0
+  until "${SSH[@]}" "$VM225" true >/dev/null 2>&1; do
+    (( waited >= limit )) && return 1
+    sleep 10
+    waited=$(( waited + 10 ))
+  done
+}
+
 # --- checks ----------------------------------------------------------------
 
 run_checks() {
@@ -1053,7 +1118,7 @@ run_checks() {
   # list on 2026-09-25: each VM now updates itself from cron, and the upstream
   # lag bound in check_claude_versions is what watches that.
   for a in claude-insights aios-briefing aios-status-endpoint vm-update \
-           aios-backup-pull estate-watchdog vm-verify; do
+           aios-backup-pull estate-watchdog estate-watchdog-catchup vm-verify; do
     check "$a" check_agent "$a"
   done
 
@@ -1273,6 +1338,26 @@ if not hits or bad:
   # laptop's Ollama slept with the machine and took every summarization path with
   # it), and if local inference ever returns, this is the check it needs.
 }
+
+# --- catch-up gate ----------------------------------------------------------
+if (( IF_MISSED )); then
+  zmodload -F zsh/stat b:zstat
+  zmodload zsh/datetime
+  catchup_stamp=$(date '+%Y-%m-%d %H:%M')
+  last_run=0
+  [[ -e "$REPORT" ]] && last_run=$(zstat +mtime "$REPORT")
+  if ! missed_scheduled_run "$(date +%s)" "$last_run"; then
+    print -r -- "[$catchup_stamp] catch-up: a run at $(strftime '%Y-%m-%d %H:%M' $last_run) covers the $SCHEDULE slot — nothing to do"
+    exit 0
+  fi
+  if (( last_run > 0 )); then
+    print -r -- "[$catchup_stamp] catch-up: the $SCHEDULE slot had no run (last: $(strftime '%Y-%m-%d %H:%M' $last_run)) — running now"
+  else
+    print -r -- "[$catchup_stamp] catch-up: no report has ever been written — running now"
+  fi
+  wait_for_network ||
+    print -r -- "[$catchup_stamp] catch-up: no answer from $VM225 within ${WATCHDOG_BOOT_WAIT:-300}s — running anyway, the failures below are real"
+fi
 
 # --- report ----------------------------------------------------------------
 

@@ -63,9 +63,9 @@ ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull); bb pulls, vm-428 never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
-ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
+ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 17 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 18 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -73,7 +73,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 256 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 269 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -105,12 +105,14 @@ ansible/tests/authoring-host-tests.sh                  # 18 tests; unpushed stan
 ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
+ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:
 `no.justresults.vm-verify` (Mondays 05:30, `scripts/vm-verify.sh` → `~/.vm-verify-status`),
-`vm-update` (monthly), `claude-insights`, `estate-watchdog` (06:40 daily), `aios-backup-pull`.
+`vm-update` (monthly), `claude-insights`, `estate-watchdog` (06:40 daily), `aios-backup-pull`,
+and `estate-watchdog-catchup` (at login; runs the watchdog only if the last 06:40 slot had no run).
 
 The control node is the MacMini (`bb`). A run is **idempotent** — a second one reports `changed=0`
 and means it; the syncs compare checksums with `times: false`, because `git pull` rewrites every
@@ -134,6 +136,11 @@ mtime and rsync would otherwise report a change over nothing.
   morning. That is why the weekly verify writes `~/.vm-verify-status` and the watchdog judges its
   **mtime** before its contents. Any future scheduled job needs the same pair, not just an agent
   check.
+- **launchd catches up after sleep, not after a power-off.** A missed `StartCalendarInterval` job
+  runs at next wake; after a shutdown it does not run at all. bb was off over 06:40 on 2026-10-11
+  and the watchdog was simply skipped, inside Hermes's 30 h staleness bound, so nothing said so.
+  `estate-watchdog-catchup` covers the watchdog (`--if-missed`, at login). The other four agents
+  have no catch-up: `aios-backup-pull` missed the same morning.
 - **A record of a past run is not a live observation, and the report must not confuse them.** The
   mirror of the rule above: a weekly job's recorded FAIL cannot change until it fires again, so an
   unqualified daily alarm about it is the watchdog restating its own history — six mornings of
