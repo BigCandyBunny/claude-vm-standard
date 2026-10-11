@@ -177,6 +177,36 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 run_case "a host on another effort level is caught" "effortLevel on"
 
+# 10a-c. The env block. Agents name aliases (`model: sonnet`) and an alias
+#    resolves per binary version, so on a self-updating fleet the `model` assert
+#    above is green on two hosts that run different subagent models. The pins make
+#    an alias mean one thing; these are the three ways a host can escape them.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "claude-sonnet-5"
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a host with another alias pin is caught" "differs from the standard's env"
+
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["env"]["CLAUDE_CODE_SUBAGENT_MODEL"] = "claude-haiku-5-5"
+json.dump(s, open(p, "w"), indent=2)
+PY
+run_case "a subagent model override in settings is caught" "overrides the standard's models"
+
+# Outside settings.json altogether: an export in ~/.zshenv or ~/.zprofile. The
+# variable is set for the playbook run, and the local connection hands it on.
+build_fixture
+ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5 \
+  run_case "a model exported by the login shell is caught" "exported by the login shell"
+
 # 11. The ci hook without its timeout. guard.py ci runs the repo's gate for up to
 #    900 s; under Claude Code's shorter default the hook is killed first and the
 #    push is blocked blaming the gate. "ci is wired" (case 8) is true of that host.

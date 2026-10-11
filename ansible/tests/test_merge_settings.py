@@ -172,6 +172,66 @@ def test_cli_merges_the_real_standard_and_prunes() -> None:
     assert out["theme"] == "dark"
 
 
+# ── The env block ────────────────────────────────────────────────────────────
+# Agents name ALIASES (`model: sonnet`), and an alias resolves per binary
+# version. The fleet self-updates, so two hosts a few releases apart can run
+# different models under a green `model` assert. The pins are what make an
+# alias mean one thing; the two prunes remove the overrides that would beat them.
+
+ALIAS_PINS = [
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+]
+ENV_OVERRIDES = ["CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_MODEL"]
+
+
+def test_the_standard_pins_every_model_alias() -> None:
+    env = json.loads(STANDARD_FILE.read_text()).get("env", {})
+    missing = [name for name in ALIAS_PINS if not env.get(name)]
+    assert not missing, f"settings.standard.json pins no model for: {missing}"
+
+
+def test_the_standard_ships_no_override_that_flattens_the_agent_tiers() -> None:
+    """CLAUDE_CODE_SUBAGENT_MODEL puts every subagent on one model, whatever its
+    frontmatter says; ANTHROPIC_MODEL would compete with `model`."""
+    env = json.loads(STANDARD_FILE.read_text()).get("env", {})
+    assert not [name for name in ENV_OVERRIDES if name in env]
+
+
+def test_env_merges_key_by_key() -> None:
+    host = vm222() | {"env": {"MY_OWN": "1", "ANTHROPIC_DEFAULT_OPUS_MODEL": "old"}}
+    standard = STANDARD | {"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5"}}
+    out = merge_settings.merge(host, standard)
+    assert out["env"] == {
+        "MY_OWN": "1",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+    }
+
+
+def test_the_play_prunes_the_env_overrides() -> None:
+    play = yaml.safe_load(PLAYBOOK.read_text())[0]["vars"]
+    host = vm222() | {"env": dict.fromkeys(ENV_OVERRIDES, "claude-haiku-5-5")}
+    host["env"]["MY_OWN"] = "1"
+    out = merge_settings.merge(
+        host,
+        json.loads(STANDARD_FILE.read_text()),
+        play["settings_prune_keys"],
+        play["settings_prune_hooks"],
+    )
+    assert not [name for name in ENV_OVERRIDES if name in out["env"]]
+    assert out["env"]["MY_OWN"] == "1"
+
+
+def test_verify_forbids_exactly_the_env_overrides_the_deploy_prunes() -> None:
+    """One decision, two files: what the deploy removes and what verify refuses."""
+    prunes = yaml.safe_load(PLAYBOOK.read_text())[0]["vars"]["settings_prune_keys"]
+    verify = yaml.safe_load((FILES.parent / "verify.yml").read_text())[0]["vars"]
+    pruned_env = sorted(p.removeprefix("env.") for p in prunes if p.startswith("env."))
+    assert pruned_env == sorted(verify["model_override_env"]) == sorted(ENV_OVERRIDES)
+
+
 def test_cli_fails_on_settings_it_cannot_parse() -> None:
     """A truncated settings.json must stop the play, not be replaced by the
     standard alone — that would drop every host-only key and report success."""

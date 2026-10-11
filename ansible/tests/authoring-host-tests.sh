@@ -231,9 +231,13 @@ fi
 # them disagreeing is precisely the bug this suite was written after: a check
 # that guards a machine nobody edits reports green for ever.
 print -r -- ""
-dep=$(sed -n 's/^ *golden_author_hosts: *"\([^"]*\)".*/\1/p' "$DEPLOY" | head -1)
-pre=$(sed -n 's/^AUTHOR_HOSTS=.*PREFLIGHT_AUTHOR_HOSTS:-\([^}]*\)}.*/\1/p' "$PREFLIGHT" | head -1)
-wat=$(sed -n 's/^STANDARD_HOSTS=.*WATCHDOG_STANDARD_HOSTS:-\([^}]*\)}.*/\1/p' "$WATCHDOG" | head -1)
+# Each reads GOLDEN_AUTHOR_HOSTS (the control node's .env) and falls back to a
+# literal. The name is part of the pattern: a consumer that stopped reading it
+# extracts nothing and fails here, rather than agreeing by default while .env
+# says something else to the other two.
+dep=$(sed -n "s/^ *golden_author_hosts: .*lookup('env', 'GOLDEN_AUTHOR_HOSTS') | default('\([^']*\)'.*/\1/p" "$DEPLOY" | head -1)
+pre=$(sed -n 's/^AUTHOR_HOSTS=.*PREFLIGHT_AUTHOR_HOSTS:-${GOLDEN_AUTHOR_HOSTS:-\([^}]*\)}.*/\1/p' "$PREFLIGHT" | head -1)
+wat=$(sed -n 's/^STANDARD_HOSTS=.*WATCHDOG_STANDARD_HOSTS:-${GOLDEN_AUTHOR_HOSTS:-\([^}]*\)}.*/\1/p' "$WATCHDOG" | head -1)
 if [[ -n "$dep" && "$dep" == "$pre" && "$pre" == "$wat" ]]; then
   ok "playbook, preflight and watchdog agree on the machine list ($dep)"
 else

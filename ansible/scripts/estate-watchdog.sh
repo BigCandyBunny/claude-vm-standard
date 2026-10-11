@@ -28,6 +28,12 @@
 
 set -u
 
+# The control node's .env, before any default below is taken: WATCHDOG_* (the
+# tests) > .env > the tracked default. launchd hands this agent no environment,
+# so without this line .env reaches a deploy typed by hand and not this.
+. "${0:A:h}/load-env.sh"
+load_env
+
 VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
 VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
 VM222="${WATCHDOG_VM222:-leif@192.0.2.22}"
@@ -129,7 +135,9 @@ VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # without ssh. Declared identically in deploy-claude-standard.yml and
 # preflight.sh; tests/authoring-host-tests.sh fails if the three disagree,
 # because a guard pointed at a machine nobody edits reports green for ever.
-STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-bb-laptop,localhost}"
+STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-${GOLDEN_AUTHOR_HOSTS:-bb-laptop,localhost}}"
+# The tree the deploy reads. Exported: the sync check below runs in a child bash.
+export GOLDEN_SRC="${WATCHDOG_GOLDEN_SRC:-${GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}}"
 # Per-machine by design and therefore permanently dirty: settings.json carries
 # permissions.defaultMode, which the deploy deliberately never ships
 # (verify.yml asserts permissions is null on every VM). Counting it would
@@ -1053,6 +1061,13 @@ run_checks() {
   check "market data ingested" check_tradeflow_bars
 
   print -r -- ""
+  print -r -- "## bb — the control node's .env"
+  # Oracle: a live read of the file, every run. Written by a human, never by
+  # this script. One fact, one finding. Every consumer has a tracked default,
+  # so without this line a lost .env is a green run on the defaults.
+  check "control-node .env" check_env_file
+
+  print -r -- ""
   print -r -- "## the standard — is it all on GitHub?"
   # GitHub is canonical, so the question is never "which machine is right", it
   # is "does any machine hold something GitHub has not got". Asked daily rather
@@ -1063,7 +1078,7 @@ run_checks() {
   # The tree the deploy actually reads. Preflight asserts this too, but only
   # when someone is deploying; between deploys it can drift for weeks unseen.
   check "golden checkout in sync" bash -c '
-    src="$HOME/Claude-Workspace/sources/claude-config"
+    src="$GOLDEN_SRC"
     cd "$src" 2>/dev/null || { echo "no checkout at $src"; exit 1; }
     git fetch --quiet origin || { echo "cannot reach origin"; exit 1; }
     behind=$(git rev-list --count HEAD..@{u}); dirty=$(git status --porcelain | wc -l | tr -d " ")

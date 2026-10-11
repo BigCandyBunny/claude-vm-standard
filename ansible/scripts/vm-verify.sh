@@ -26,6 +26,12 @@
 # Author: Leif Naess
 set -uo pipefail
 
+# The control node's .env, before any default below is taken. launchd hands
+# this job no environment, so this line is the only way .env reaches it.
+# shellcheck source=load-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/load-env.sh"
+load_env
+
 ANSIBLE_DIR="${VM_VERIFY_ANSIBLE_DIR:-$HOME/projects/claude-vm-standard/ansible}"
 LOG="${VM_VERIFY_LOG:-$HOME/Library/Logs/claude-vm-verify.log}"
 STATUS="${VM_VERIFY_STATUS:-$HOME/.vm-verify-status}"
@@ -41,7 +47,7 @@ export PATH
 # and for a VERIFIER that is the worst failure shape in the estate: every Monday
 # it would report the fleet healthy having examined no host at all. Ten Linux
 # guests exist; require most of them to resolve.
-MIN_HOSTS="${VM_VERIFY_MIN_HOSTS:-5}"
+MIN_HOSTS="${VM_VERIFY_MIN_HOSTS:-${FLEET_MIN_HOSTS:-5}}"
 
 export ANSIBLE_PRIVATE_KEY_FILE="${ANSIBLE_PRIVATE_KEY_FILE:-$HOME/.ssh/id_ed25519}"
 

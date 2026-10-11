@@ -109,6 +109,30 @@ forms: a signal that is technically present and practically invisible.
 `claude-config/settings.json` is what the control node runs and `settings.standard.json` is what
 the VMs get. `negative-tests.sh` fails if the two disagree on any key both name.
 
+### The `env` block: what an alias means
+
+`model` speaks for the main loop only. The agents name **aliases** (`model: sonnet`, `opus`,
+`haiku`), an alias resolves per *binary version*, and each VM updates itself — so two hosts a few
+releases apart could run different subagent models under a green `model` assert. Since 2026-10-11
+`settings.standard.json` pins every alias in `env`:
+
+| Variable | Pinned to |
+| --- | --- |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `claude-opus-5-5` |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | `claude-sonnet-5-5` |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claude-haiku-5-5` |
+| `ANTHROPIC_DEFAULT_FABLE_MODEL` | `claude-fable-5-1` |
+
+`verify.yml` reads all of `env` back against the standard, and closes the two ways round a pin:
+
+- `env.CLAUDE_CODE_SUBAGENT_MODEL` and `env.ANTHROPIC_MODEL` in a host's `settings.json`. The first
+  puts every subagent on one model whatever its frontmatter says. The deploy **prunes** both and
+  verify refuses them; a test fails if those two lists disagree.
+- A model variable exported by the login shell (`~/.zshenv`, `~/.zprofile`), which sits outside
+  `settings.json` altogether. `~/.zshrc` is already held byte-identical by the shell play.
+
+Bumping a model is one PR here, plus the same value in `claude-config/settings.json`.
+
 ## What it deliberately does **not** deploy
 - **`permissions`** — the laptop runs `defaultMode: "auto"`; auto-approve is a per-machine security
   choice and each VM keeps its own.
@@ -173,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 222 checks in all:
+playbook, then the suites that need no fleet — 251 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -191,6 +215,7 @@ playbook, then the suites that need no fleet — 222 checks in all:
 | `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
 | `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
+| `env-file-tests.sh` | the control node's `.env`: the loader, the loud check, and one name per value |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
@@ -231,6 +256,8 @@ been relying on that, and `ansible-lint` — which runs in its own environment �
 - SSH access to each VM as the user that owns `~/.claude` there.
 - Each VM authenticates to GitHub with its own `~/.ssh/id_ed25519`. The standard is
   `house/git.md` § GitHub access; this repo **verifies** credentials, it never provisions them.
+
+- `.env` at the repo root: `cp .env.example .env`. See *The control node's `.env`* below.
 
 On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`, `ruff`, `pyright`.
 The playbook asserts these and fails loudly rather than installing a standard that cannot run.
@@ -818,7 +845,7 @@ Deliberately deploying an older or local-only state:
 ansible-playbook deploy-claude-standard.yml -e allow_stale_source=true
 ```
 
-`golden_author_hosts` (default `bb-laptop,localhost`) lists the machines whose `~/.claude` may hold
+`golden_author_hosts` (`GOLDEN_AUTHOR_HOSTS` in `.env`, default `bb-laptop,localhost`) lists the machines whose `~/.claude` may hold
 work `origin` has not got. It is **not** "the canonical machine" — GitHub is canonical, structurally:
 this play deploys the read-only checkout and never any machine's live `~/.claude`, so `origin`
 defines the standard by construction, and being the orchestrator does not make `bb` the source of
@@ -834,6 +861,35 @@ The preflight is itself tested — `preflight-negative-tests.sh`, in the gate si
 cases driven against fixtures. `PREFLIGHT_GOLDEN_SRC`, `PREFLIGHT_AUTHOR_HOSTS`,
 `PREFLIGHT_AUTHOR_HOME` and `PREFLIGHT_MIN_HOSTS` exist for exactly that: the suite steers the real
 script rather than a copy of its logic, so the two cannot drift.
+
+### The control node's `.env`
+
+Gitignored, at the repo root, on bb only; `.env.example` is the tracked list of its keys. It holds
+what is a fact about *this machine* or used to be declared in more than one script:
+
+| Key | Read by |
+| --- | --- |
+| `GOLDEN_SRC` | deploy, verify, preflight, watchdog |
+| `GOLDEN_AUTHOR_HOSTS` | deploy, preflight, watchdog — one name where there were three |
+| `FLEET_MIN_HOSTS` | preflight, `vm-verify.sh`, `monthly-update.sh` |
+| `WATCHDOG_CLAUDE_HOSTS` | watchdog |
+| `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_NODE` | `inventory/proxmox_tag.py` |
+| `ANSIBLE_PRIVATE_KEY_FILE` | the launchd wrappers |
+
+**Nothing that defines the standard for the fleet goes in it.** An unreviewed file on the deployer
+that reaches ten VMs is the hazard the read-only checkout exists to prevent; models and pins live
+in `settings.standard.json`, which is reviewed, deployed and read back. Tokens stay in their
+mode-600 files.
+
+`scripts/load-env.sh` is the one loader, sourced by preflight, the watchdog and both launchd
+wrappers — launchd hands a job no environment, so a value exported in a login shell would reach a
+deploy typed by hand and none of the scheduled agents. `~/.zshenv` on bb sources the same loader
+for interactive `ansible-playbook`. Precedence everywhere: the script's own override
+(`PREFLIGHT_*`, `WATCHDOG_*`, `VM_VERIFY_*`) > `.env` > the tracked default.
+
+Every consumer keeps a default, so a missing `.env` is a green run on the defaults. That is why
+the loader is quiet and the *check* is loud: `preflight.sh env` and the watchdog's
+`control-node .env` line fail when the file is missing or its keys differ from `.env.example`.
 
 ```
 ansible/scripts/preflight.sh                  # all groups

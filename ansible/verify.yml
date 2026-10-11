@@ -29,7 +29,12 @@
     claude_home: "{{ ansible_user_dir }}/.claude"  # overridable; see header
     # The tree the VMs are meant to match. Same default as the deploy, and
     # overridable the same way, so a test can point both at a fixture.
-    golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
+    golden_src: "{{ lookup('env', 'GOLDEN_SRC')
+                    | default(lookup('env', 'HOME') ~ '/Claude-Workspace/sources/claude-config', true) }}"
+    # The settings.json env keys that would beat the standard's alias pins. The
+    # deploy prunes the same two (settings_prune_keys);
+    # tests/test_merge_settings.py fails if the lists disagree.
+    model_override_env: [CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_MODEL]
 
     # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
     # resolves to nothing without an error — the repo loses its baseline silently.
@@ -310,6 +315,79 @@
           {{ vm_settings.effortLevel | default('unset') }}, the standard is
           {{ standard_settings.effortLevel }}. Re-run deploy-claude-standard.yml.
         success_msg: "effortLevel is {{ standard_settings.effortLevel }}."
+
+    # ── The env block, read back ─────────────────────────────────────────────
+    # `model` above speaks for the main loop only. Agents name ALIASES
+    # (`model: sonnet`), an alias resolves per binary version, and the fleet
+    # self-updates — so two hosts a few releases apart ran different subagent
+    # models under a green model assert. The standard pins each alias in `env`;
+    # these three read the pins back and close the two ways round them.
+    - name: Assert the host carries every env var the standard pins
+      ansible.builtin.assert:
+        that:
+          - standard_env | length > 0
+          - wrong_env | length == 0
+        fail_msg: >-
+          {% if standard_env | length == 0 %}settings.standard.json declares no env,
+          so there was nothing to compare — this check would pass on any
+          host.{% else %}settings.json on {{ inventory_hostname }} differs from the
+          standard's env: {{ wrong_env | join(', ') }}.
+          Re-run deploy-claude-standard.yml.{% endif %}
+        success_msg: "{{ standard_env | length }} env var(s) match the standard."
+      vars:
+        standard_env: "{{ standard_settings.env | default({}, true) }}"
+        vm_env: "{{ vm_settings.env | default({}, true) }}"
+        wrong_env: >-
+          {%- set out = [] -%}
+          {%- for key, value in standard_env.items() -%}
+          {%- if vm_env[key] | default('unset') != value -%}
+          {%- set _ = out.append(key ~ ' is ' ~ (vm_env[key] | default('unset'))
+                                 ~ ', the standard is ' ~ value) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Assert settings.json carries no model override
+      ansible.builtin.assert:
+        that: found | length == 0
+        fail_msg: >-
+          settings.json on {{ inventory_hostname }} overrides the standard's models
+          with env {{ found | join(', ') }}. The deploy prunes these; re-run
+          deploy-claude-standard.yml.
+        success_msg: "no model override in settings.json env."
+      vars:
+        found: >-
+          {{ (vm_settings.env | default({}, true)).keys()
+             | intersect(model_override_env) | sort }}
+
+    # Outside settings.json altogether. `zsh -l` reads ~/.zshenv and ~/.zprofile,
+    # and ~/.zshrc is already held byte-identical by the shell play — so this is
+    # every place a login shell can pick one up. HOME= is asserted so that an
+    # empty listing cannot read as "nothing exported".
+    - name: List the login shell's environment
+      ansible.builtin.command:
+        cmd: zsh -lc env
+      register: login_env
+      changed_when: false
+      check_mode: false
+
+    - name: Assert the login shell exports no model variable
+      ansible.builtin.assert:
+        that:
+          - login_env.stdout_lines | select('match', 'HOME=') | list | length > 0
+          - exported | length == 0
+        fail_msg: >-
+          {% if exported | length == 0 %}`zsh -lc env` on {{ inventory_hostname }}
+          listed no HOME, so the environment was not read.{% else %}
+          {{ exported | join(', ') }} is exported by the login shell on
+          {{ inventory_hostname }}, outside settings.json where the standard pins
+          it. Remove it from ~/.zshenv or ~/.zprofile.{% endif %}
+        success_msg: "the login shell exports no model variable."
+      vars:
+        exported: >-
+          {{ login_env.stdout_lines
+             | select('match', '(ANTHROPIC_(DEFAULT_[A-Z]+_|SMALL_FAST_)?MODEL|CLAUDE_CODE_SUBAGENT_MODEL)=')
+             | map('regex_replace', '=.*', '') | sort }}
 
     # `guard.py ci` runs a repo's gate for up to 900 s. Without a hook timeout
     # above that, Claude Code kills the hook first and the push is refused with

@@ -49,13 +49,14 @@ ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
 ansible/harden-ssh.yml               # key-only sshd; serial:1, asserts what the host OFFERS
 ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
-ansible/files/settings.standard.json # the curated settings merged into each VM
+ansible/files/settings.standard.json # the curated settings merged into each VM; its env pins every model alias
 ansible/files/merge_settings.py      # that merge, and the prune of what the standard retired; runs on bb
 ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
 ansible/files/starship.standard.toml # the prompt config nine of eleven hosts agreed on
 ansible/files/micro-settings.standard.json
 ansible/files/nvim-standard/         # the MacMini's ~/.config/nvim, lock included; LazyVim's pin
 ansible/files/lazy_lock.py           # restore LazyVim to its lock and prove every commit; runs on the VMs
+ansible/scripts/load-env.sh          # the one loader for the control node's .env; sourced, bash and zsh
 ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update)
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
@@ -64,14 +65,15 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); weekly verify.yml, Mondays 05:30
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~39 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet
-ansible/tests/                       # 14 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 17 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
+.env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
 
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
-`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the fourteen suites
-that need no fleet — 222 checks. A suite belongs in `check` when it can build its own fixture;
+`ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
+that need no fleet — 251 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -92,8 +94,8 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
-ansible/tests/negative-tests.sh                        # 16 tests; breaks a fixture, asserts verify catches it
-python3 -m pytest ansible/tests/test_merge_settings.py # 21 tests; the settings merge, the prune, and the play's wiring
+ansible/tests/negative-tests.sh                        # 19 tests; breaks a fixture, asserts verify catches it
+python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
@@ -102,6 +104,7 @@ ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT
 ansible/tests/authoring-host-tests.sh                  # 13 tests; unpushed standard work, and the one machine list
 ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
+ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 ```
 
@@ -152,6 +155,12 @@ mtime and rsync would otherwise report a change over nothing.
   And the operational half, which no code can enforce: **a fix is not done until the job that found
   it has run again.** `launchctl kickstart -k gui/$(id -u)/no.justresults.<agent>` is the closing
   step, and the report now prints it next to the finding.
+- **`.env` is for the control node, never for the standard.** It is gitignored and local to bb, so
+  a fleet-defining value in it is an unreviewed edit on the deployer reaching every VM — §1's
+  hazard exactly. Models and pins go in `settings.standard.json` (`env`), which verify reads back.
+  And every `.env` key has a tracked default, so a lost file is a *green* run: the loader is quiet
+  by design, and `check_env_file` (preflight `env`, the watchdog) is the half that fails. A new key
+  goes in `.env.example` and in a consumer, or `env-file-tests.sh` fails.
 - **Hook input is JSON on stdin.** There is no `$CLAUDE_TOOL_*` environment variable. The
   `PostToolUse` autoformat read a nonexistent env var until 2026-07-31 and was a no-op the whole
   time. Verify any new hook against a live payload rather than assuming it fired.

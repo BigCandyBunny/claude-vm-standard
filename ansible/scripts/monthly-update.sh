@@ -18,6 +18,12 @@
 #   Log:       ~/Library/Logs/claude-vm-update.log
 set -uo pipefail
 
+# The control node's .env, before any default below is taken. launchd hands
+# this job no environment, so this line is the only way .env reaches it.
+# shellcheck source=load-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/load-env.sh"
+load_env
+
 ANSIBLE_DIR="$HOME/projects/claude-vm-standard/ansible"
 LOG="$HOME/Library/Logs/claude-vm-update.log"
 # Appended, not prepended. Prepending put /opt/homebrew/bin's python3 ahead of
@@ -31,11 +37,11 @@ export PATH
 # "no hosts matched" as success: on 2026-08-01 a broken inventory produced a
 # clean PLAY RECAP, exit 0, and zero VMs patched. Unattended, that is a month of
 # undetected drift. Seven Linux guests exist; require most of them to resolve.
-MIN_HOSTS=5
+MIN_HOSTS="${FLEET_MIN_HOSTS:-5}"
 
 # Ansible defaults to ~/.ssh/id_ed25519 only when no agent contradicts it; be
 # explicit so the run does not depend on a login session's agent state.
-export ANSIBLE_PRIVATE_KEY_FILE="$HOME/.ssh/id_ed25519"
+export ANSIBLE_PRIVATE_KEY_FILE="${ANSIBLE_PRIVATE_KEY_FILE:-$HOME/.ssh/id_ed25519}"
 
 # Rotate before appending rather than after, so the log we are about to write is
 # never the one truncated. 1 MB is ~40 runs of full playbook output.

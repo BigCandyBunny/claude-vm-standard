@@ -32,6 +32,12 @@
 # Usage: ansible/tests/preflight-negative-tests.sh
 set -uo pipefail
 
+# bb has a real .env at the repo root and exports its keys from ~/.zshenv. A
+# fixture run must see neither, or it passes or fails on the control node's
+# values instead of its own.
+export CLAUDE_VM_ENV_FILE=/dev/null
+unset GOLDEN_AUTHOR_HOSTS FLEET_MIN_HOSTS GOLDEN_SRC
+
 cd "$(dirname "$0")/.." || exit 1
 PREFLIGHT="./scripts/preflight.sh"
 PASS=0

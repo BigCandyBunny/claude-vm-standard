@@ -23,7 +23,11 @@
 set -u
 
 REPO_ROOT="${0:A:h}/.."
-GOLDEN_SRC="${PREFLIGHT_GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}"
+# The control node's .env, before any default below is taken. Order of
+# precedence: PREFLIGHT_* (the tests) > .env > the tracked default.
+. "${0:A:h}/load-env.sh"
+load_env
+GOLDEN_SRC="${PREFLIGHT_GOLDEN_SRC:-${GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}}"
 # The machines whose ~/.claude may hold standard work GitHub has not got — NOT
 # "the canonical machine". GitHub is canonical; the deploy reads a read-only
 # checkout of claude-config and never a live ~/.claude, so origin defines the
@@ -35,7 +39,7 @@ GOLDEN_SRC="${PREFLIGHT_GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config
 # `localhost` means this machine, checked with plain git rather than ssh.
 # Declared identically in deploy-claude-standard.yml and estate-watchdog.sh;
 # tests/authoring-host-tests.sh fails if the three disagree.
-AUTHOR_HOSTS="${PREFLIGHT_AUTHOR_HOSTS:-bb-laptop,localhost}"
+AUTHOR_HOSTS="${PREFLIGHT_AUTHOR_HOSTS:-${GOLDEN_AUTHOR_HOSTS:-bb-laptop,localhost}}"
 # Per-machine and therefore permanently dirty; see the watchdog for the full
 # reasoning. Counting it would make preflight red for ever.
 AUTHOR_EXEMPT="${PREFLIGHT_AUTHOR_EXEMPT:-settings.json}"
@@ -48,7 +52,7 @@ AUTHOR_EXEMPT="${PREFLIGHT_AUTHOR_EXEMPT:-settings.json}"
 # estate, and a test that depends on the estate being healthy is a test that
 # goes red for reasons that are not its subject.
 AUTHOR_HOME="${PREFLIGHT_AUTHOR_HOME:-~/.claude}"
-MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-5}"
+MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-${FLEET_MIN_HOSTS:-5}}"
 
 typeset -a SSH
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
@@ -109,6 +113,15 @@ want() {
 }
 
 GROUPS_ARG="${*:-}"
+
+# --- env: the control node's own .env -------------------------------------
+#
+# Every value above has a tracked default, so a .env that is gone changes
+# nothing visible: the run is green on the defaults and the file that names
+# the authoring hosts is simply not read. This row is where that is said.
+if want env; then
+  check "control-node .env" check_env_file
+fi
 
 # --- proxmox: the inventory itself ----------------------------------------
 #
@@ -210,6 +223,7 @@ if (( ${#FAILURES} )); then
   for f in "${FAILURES[@]}"; do
     case "$f" in
       "gh api token")        print -r -- "  gh auth login" ;;
+      "control-node .env")   print -r -- "  cp -n $(env_example_path) $(env_file_path)   # then make the two key lists agree" ;;
       "proxmox token present") print -r -- "  # restore ~/.config/pve-token (Proxmox API token)" ;;
       "inventory resolves")  print -r -- "  export PROXMOX_VE_API_TOKEN=... # or restore ~/.config/pve-token" ;;
       "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;

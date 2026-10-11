@@ -16,7 +16,8 @@
   vars:
     claude_home: "{{ ansible_user_dir }}/.claude"
     # Read-only checkout of git@github.com:BigCandyBunny/claude-config.git on the control node.
-    golden_src: "{{ lookup('env', 'HOME') }}/Claude-Workspace/sources/claude-config"
+    golden_src: "{{ lookup('env', 'GOLDEN_SRC')
+                    | default(lookup('env', 'HOME') ~ '/Claude-Workspace/sources/claude-config', true) }}"
     npm_bin: "{{ ansible_user_dir }}/.npm-global/bin"
     # The machine where the standard is authored. Deploying while it holds
     # unpushed edits ships an older standard than the one you are looking at.
@@ -30,7 +31,9 @@
     # node, asked with plain git rather than ssh.
     # Declared identically in scripts/preflight.sh and scripts/estate-watchdog.sh;
     # tests/authoring-host-tests.sh fails if the three disagree.
-    golden_author_hosts: "bb-laptop,localhost"
+    # GOLDEN_AUTHOR_HOSTS is the control node's .env (scripts/load-env.sh), the
+    # one name all three read; the literal is the default they must share.
+    golden_author_hosts: "{{ lookup('env', 'GOLDEN_AUTHOR_HOSTS') | default('bb-laptop,localhost', true) }}"
     # Per-machine and permanently dirty by design — settings.json holds
     # permissions.defaultMode, which this play deliberately does not ship
     # (verify.yml asserts permissions is null on every VM).
@@ -49,7 +52,15 @@
     # only — never from a project's .claude/settings.json or settings.local.json
     # (so a checked-in repo cannot grant itself trust). Pruning it would have
     # removed the only place it can live.
-    settings_prune_keys: []
+    #   env.CLAUDE_CODE_SUBAGENT_MODEL  puts every subagent on one model,
+    #                         whatever its frontmatter says — the agents' tiering
+    #                         (scout: haiku, builder: sonnet) flattened by one host.
+    #   env.ANTHROPIC_MODEL   a second answer to `model`, which verify.yml reads
+    #                         back from settings.json and nowhere else.
+    # Both would beat the alias pins the standard ships in `env`.
+    settings_prune_keys:
+      - env.CLAUDE_CODE_SUBAGENT_MODEL
+      - env.ANTHROPIC_MODEL
     settings_prune_hooks: [herdr-agent-state.sh]
 
   pre_tasks:
