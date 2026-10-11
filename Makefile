@@ -43,6 +43,7 @@ test:
 	ansible/tests/agent-coverage-tests.sh
 	ansible/tests/env-file-tests.sh
 	ansible/tests/watchdog-catchup-tests.sh
+	ansible/tests/aios-backup-pull-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml

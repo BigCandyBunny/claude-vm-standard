@@ -13,8 +13,12 @@
         <string>/Users/leifnaess/projects/claude-vm-standard/ansible/scripts/aios-backup-pull.sh</string>
     </array>
 
+    <!-- Also at load. launchd runs a missed slot at WAKE, not after a
+         power-off: bb was off over 06:12 on 2026-10-11 and that morning's
+         dump was never pulled. A pull is idempotent, so running one at every
+         login costs two seconds; the script waits for the source to answer. -->
     <key>RunAtLoad</key>
-    <false/>
+    <true/>
 
     <!-- 06:12 Oslo = 04:12 UTC, after the 03:17 UTC dump on vm-428. -->
     <key>StartCalendarInterval</key>

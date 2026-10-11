@@ -197,7 +197,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 269 checks in all:
+playbook, then the suites that need no fleet — 274 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -217,6 +217,7 @@ playbook, then the suites that need no fleet — 269 checks in all:
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
 | `env-file-tests.sh` | the control node's `.env`: the loader, the loud check, and one name per value |
 | `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
+| `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.
@@ -753,7 +754,12 @@ Two bugs from its first run are worth knowing, since both are house bug classes:
 
 The dump itself runs on `vm-428`, where the stack lives (`~/projects/aios/scripts/aios-backup.sh`,
 cron `17 3 * * *` UTC). bb's part is the offsite copy: `no.justresults.aios-backup-pull` rsyncs
-`vm-428:~/backups/aios/` to `~/backups/aios-vm428/` at **06:12 Oslo**, after the dump.
+`vm-428:~/backups/aios/` to `~/backups/aios-vm428/` at **06:12 Oslo**, after the dump — and again at
+every login. launchd runs a missed slot at the next wake, not after a power-off: bb was shut down
+over 06:12 on 2026-10-11 and the mirror reached 35 h of its 36 h limit while that morning's dump sat
+on vm-428. A pull is idempotent, so the same agent simply also runs at load (`RunAtLoad`), with no
+decision about whether a slot was missed. What it needs is patience: the script waits up to five
+minutes for vm-428 to answer before it fails, since at login the network may not be up yet.
 
 **bb pulls; vm-428 does not push.** vm-428 holds no ssh credential for bb (verified 2026-08-10:
 `Permission denied (publickey)`), and that is the right direction to leave it — a backup host that

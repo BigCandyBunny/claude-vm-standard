@@ -33,7 +33,33 @@ fail() {
   exit 1
 }
 
+# The agent also runs at load, because launchd catches up a missed 06:12 after
+# sleep and not after a power-off: bb was shut down over the slot on 2026-10-11,
+# the pull never ran, and the mirror reached 35 h of a 36 h limit while that
+# morning's dump sat on vm-428. A pull is idempotent, so "at load" needs no
+# decision about whether one was missed — it needs patience, since at login the
+# network may not be up, and a pull that fails then leaves `last exit code 1` on
+# the agent until the next morning. Bounded: a source that is really down still
+# fails, five minutes later than it used to.
+#
+# An ARRAY so the tests can stub it, the same way the watchdog's SSH is.
+typeset -a PROBE
+PROBE=(ssh -o BatchMode=yes -o ConnectTimeout=5)
+WAIT_LIMIT="${AIOS_BACKUP_WAIT:-300}"
+
+wait_for_source() {
+  local limit="${AIOS_BACKUP_WAIT:-300}" step="${AIOS_BACKUP_WAIT_STEP:-10}" waited=0
+  until "${PROBE[@]}" "$SRC_HOST" true >/dev/null 2>&1; do
+    (( waited >= limit )) && return 1
+    sleep "$step"
+    waited=$(( waited + (step > 0 ? step : 1) ))
+  done
+}
+
 mkdir -p "$DEST" || fail "cannot create $DEST"
+
+wait_for_source ||
+  fail "no answer from ${SRC_HOST} within ${WAIT_LIMIT}s -- nothing was pulled"
 
 log "pulling from ${SRC_HOST}:${SRC_DIR}"
 if ! /usr/bin/rsync -az --timeout=120 -e "ssh -o BatchMode=yes -o ConnectTimeout=20" \
