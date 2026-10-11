@@ -35,6 +35,16 @@
     # deploy prunes the same two (settings_prune_keys);
     # tests/test_merge_settings.py fails if the lists disagree.
     model_override_env: [CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_MODEL]
+    # Every model variable a login file could export, cleared from the inherited
+    # environment before the login shell is asked what it sets.
+    login_model_vars:
+      - ANTHROPIC_MODEL
+      - ANTHROPIC_SMALL_FAST_MODEL
+      - ANTHROPIC_DEFAULT_OPUS_MODEL
+      - ANTHROPIC_DEFAULT_SONNET_MODEL
+      - ANTHROPIC_DEFAULT_HAIKU_MODEL
+      - ANTHROPIC_DEFAULT_FABLE_MODEL
+      - CLAUDE_CODE_SUBAGENT_MODEL
 
     # Tier 1 house modules. CLAUDE.md imports these by name, and a missing one
     # resolves to nothing without an error — the repo loses its baseline silently.
@@ -364,9 +374,17 @@
     # and ~/.zshrc is already held byte-identical by the shell play — so this is
     # every place a login shell can pick one up. HOME= is asserted so that an
     # empty listing cannot read as "nothing exported".
-    - name: List the login shell's environment
+    #
+    # The names are unset first, so what is listed is what the login files SET,
+    # not what the caller handed down. Claude Code gives settings.json's env to
+    # every child process: run from inside a session over a local connection,
+    # the first cut of this found the standard's own pins, called them a
+    # login-shell export, and failed before any later check could run.
+    - name: List what the login shell itself exports
       ansible.builtin.command:
-        cmd: zsh -lc env
+        argv: >-
+          {{ ['env'] + (login_model_vars | map('regex_replace', '^', '-u') | list)
+             + ['zsh', '-lc', 'env'] }}
       register: login_env
       changed_when: false
       check_mode: false

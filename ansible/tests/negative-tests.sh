@@ -201,11 +201,33 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 run_case "a subagent model override in settings is caught" "overrides the standard's models"
 
-# Outside settings.json altogether: an export in ~/.zshenv or ~/.zprofile. The
-# variable is set for the playbook run, and the local connection hands it on.
+# Outside settings.json altogether: an export in ~/.zshenv or ~/.zprofile. A
+# real login file, reached through ZDOTDIR — not a variable set for the run.
 build_fixture
-ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5 \
+ZDOT="$(dirname "$FIXTURE")/zdot"
+mkdir -p "$ZDOT"
+printf 'export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5\n' >"$ZDOT/.zshenv"
+ZDOTDIR="$ZDOT" \
   run_case "a model exported by the login shell is caught" "exported by the login shell"
+
+# And the converse, which the first cut got wrong on 2026-10-11: Claude Code
+# hands settings.json's env to every child, so a verify run from inside a
+# session INHERITS the pins. That is the standard working, not a login file
+# exporting anything — and reported as one it masked every check after it.
+# The fixture is broken in a check that runs AFTER this one (the hook timeout,
+# case 11); verify must get that far and fail there.
+build_fixture
+python3 - "$FIXTURE/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+for group in s["hooks"]["PreToolUse"]:
+    for h in group["hooks"]:
+        h.pop("timeout", None)
+json.dump(s, open(p, "w"), indent=2)
+PY
+ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 \
+  run_case "a pin inherited from the caller is not a login-file export" "shorter timeout"
 
 # 11. The ci hook without its timeout. guard.py ci runs the repo's gate for up to
 #    900 s; under Claude Code's shorter default the hook is killed first and the

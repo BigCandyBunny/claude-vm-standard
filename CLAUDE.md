@@ -94,7 +94,7 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
-ansible/tests/negative-tests.sh                        # 19 tests; breaks a fixture, asserts verify catches it
+ansible/tests/negative-tests.sh                        # 20 tests; breaks a fixture, asserts verify catches it
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
