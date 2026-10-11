@@ -2,7 +2,7 @@
 
 Pushes the `env` block now in `ansible/files/settings.standard.json` to every Claude VM, and prunes
 `env.CLAUDE_CODE_SUBAGENT_MODEL` / `env.ANTHROPIC_MODEL` where a host has them. Branch
-`feat/env-standard`, uncommitted as of writing. **Nothing below has been run.**
+`feat/env-standard`. **Run on 2026-10-11; the result is under *Outcome* at the end.**
 
 ## Scope
 
@@ -76,3 +76,72 @@ the standard stops naming. Two ways that work:
    phase-3 diff will show a removal if one does.
 6. **bb-laptop's binary (2.1.292) knows `ANTHROPIC_DEFAULT_FABLE_MODEL`.** Not checked; the laptop
    is not in `claude_vms` and nothing updates it on a schedule.
+
+## Outcome — 2026-10-11
+
+Merged: claude-vm-standard #50 → `ce11a3b` and #51 → `a58f503`; claude-config #11 → `6d13779`.
+Preflight 20/20 from `main` at `a58f503` before the first host was touched.
+
+| Phase | Hosts | Result |
+| --- | --- | --- |
+| 1 | bb | `~/.claude` and the golden checkout at `6d13779`; `negative-tests.sh` 20 passed, 0 failed |
+| 3 | vm-420 (.20) | `--check --diff`: `changed=1`, the `env` block added to `settings.json`, nothing removed |
+| 4 | vm-420 (.20) | deploy `changed=1 failed=0`; redeploy `changed=0`; verify `ok=63 failed=0`; backup `settings.json.75426.2026-10-11@13:41:21~` |
+| 5 | all nine | deploy run by Leif; verify exit 0, `failed=0 changed=0` on all nine; a check-mode deploy `changed=0` on all nine; the four pins read back identical from every host with `jq` |
+| 6 | bb | `make check-all` rc=0; `launchctl kickstart -k gui/$(id -u)/no.justresults.vm-verify` → `~/.vm-verify-status`: `OK 2026-10-11 16:01 · 9 hosts, 0 failed` |
+| 7 | bb-laptop | see below |
+
+### The alias check
+
+Run on vm-420 once its login was renewed, and on bb, both on 2.1.296:
+
+| Call | Model that ran |
+| --- | --- |
+| `--model haiku` | `claude-haiku-5-5` |
+| `--model sonnet` | `claude-sonnet-5-5` |
+| `--model haiku`, `--settings` mapping the haiku pin to sonnet | `claude-sonnet-5-5` |
+| `--model haiku`, the process environment mapping the haiku pin to sonnet (bb only) | `claude-haiku-5-5` |
+
+The third row is the one that can fail: it shows the pin in settings `env` decides what an alias
+resolves to. The fourth answers assumption 3 — `settings.json` beats a shell export of the same
+variable.
+
+### Found during the rollout
+
+- **verify's login-shell assert fired on inherited variables.** Claude Code hands `settings.json`'s
+  `env` to every child, so once bb carried the pins a local-connection verify run from inside a
+  session reported them as a login-shell export and stopped there: `negative-tests.sh` went to 14
+  passed, 5 failed. Fixed in #51 (`env -u` before the login shell is asked), with a regression case.
+  Fleet runs over ssh were never affected.
+- **vm-420's Claude login had expired.** Every `claude -p`, with or without `--model`, returned
+  `OAuth session expired and could not be refreshed`. Unrelated to the pins; renewed by hand. The
+  other eight hosts were not checked for the same.
+- **The laptop was not on the standard at all.** `~/.claude/settings.json` on bb-laptop was a
+  6-line local file — no hooks, no `env`, no `effortLevel` — and the checkout was 5 commits behind,
+  at `2b49cb5`. The author-host check exempts `settings.json`, so preflight reported it clean.
+  Phase 7 became: local file saved to `~/claude-settings.local-2026-10-11.bak`, committed file
+  restored, fast-forwarded to `6d13779`. Side effects: `permissions.defaultMode: "auto"` is now set
+  there, and `theme`, `agentPushNotifEnabled` and `inputNeededNotifEnabled` are no longer in the
+  live file.
+- **The fleet deploy cannot be run from a Claude Code session in auto mode** — the classifier
+  refuses it as a production deploy. Phase 5 was run from Leif's terminal.
+
+### Assumptions, after the run
+
+1. Settled for `--model <alias>` on the main loop, on a VM. A subagent spawned from agent
+   frontmatter is still UNVERIFIED.
+2. Settled for `haiku` and `sonnet`. `claude-opus-5-5` is the fleet's `model` and already in use;
+   `claude-fable-5-1` was not exercised.
+3. Settled: `settings.json` wins (measured on bb).
+4. Settled: the task passed on all nine Ubuntu hosts.
+5. Settled: the phase-3 diff and the fleet deploy showed no removal.
+6. Still UNVERIFIED. The laptop is on 2.1.292 and nothing updates it on a schedule.
+
+### Not closed
+
+- The estate watchdog has not fired with its new `control-node .env` line; next at 06:40, or
+  `launchctl kickstart -k gui/$(id -u)/no.justresults.estate-watchdog`.
+- Whether the laptop has what the hooks call (`jq`, `ruff`, `pyright`, `python3` ≥ 3.11). It is
+  not in `claude_vms`, so `verify.yml` never looks.
+- The stale `bb-laptop` tailnet node was removed by Leif; `tailscale status` lists only `omarchy`.
+  bb reaches the laptop by LAN first and the tailnet second (`~/.ssh/config` on bb, not in this repo).
