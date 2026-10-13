@@ -2,6 +2,8 @@
 @~/.claude/house/git.md           commit format, never mention AI, README sync
 @~/.claude/house/verification.md  evidence before assertions
 @~/.claude/house/fleet.md         inventory, preflight, plan-first
+@~/.claude/house/enforcement.md   the hooks behind .claude/guard.toml
+@~/.claude/house/ci.md            the gate contract
 
 # claude-vm-standard
 

@@ -11,3 +11,21 @@ gate = "make check"
 # block a push from a coffee shop over something unrelated to the diff. Run
 # `make check-all` from the MacMini before a release or after touching
 # verify.yml, whose fleet-facing asserts check-fleet is the only cover for.
+
+# The rest of the declaration, added 2026-10-13. Since that day guard.py refuses
+# a guard.toml that leaves a section out: a missing section switched its hook
+# off silently, and this file had been [ci]-only. See ~/.claude/house/enforcement.md.
+
+[tdd]
+# The Python under ansible/ (files, scripts, inventory); its suites are ansible/tests.
+source = ["ansible"]
+
+[review]
+# `git push` carrying any of these needs a FINISHED adversary review this
+# session. Everything here runs against nine hosts.
+paths = ["ansible/*.yml", "ansible/files/*", "ansible/scripts/*", "ansible/inventory/*"]
+agents = ["adversary"]
+
+[off]
+# A section this repo does without, and why. Delete the line to opt back in.
+spec = "changes that reach a host are planned in docs/plans/<task>-plan.md and their outcome recorded there (house/fleet.md); a sprint log would be a second record of the same decision"
