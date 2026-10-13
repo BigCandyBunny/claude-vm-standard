@@ -1,0 +1,136 @@
+# Rollout plan — a repo that is not onboarded is refused, not ignored
+
+Ships the `guard.py` change in `claude-config` PR #12 (`feat/onboarding-is-not-optional`, `08ebfb2`)
+to every host. Source: `~/Downloads/sdd_tdd_enforcement_miss.md` (modern-statarb, vm-222, 2026-10-12).
+**Not run. Every phase, the merge included, waits for approval.**
+
+## What was found, 2026-10-13
+
+Preflight from bb: 20 checks, ALL PASS. Then a read-only audit of `~/projects`, `/mnt/projects` and
+`~/research` (depth 2) on the nine VMs and bb.
+
+**The host layer is uniform.** All ten carry `hooks/guard.py` sha256 `0f3858ce2492…`, the six modes
+(`ci context interactive review spec tdd`) wired in `settings.json`, and nine house files. vm-222 was
+never missing the standard. The deploy did its job.
+
+**The repo layer is where it fails.** 34 repos:
+
+| State | Repos | What the hooks do there today |
+| --- | --- | --- |
+| all four sections | 3 (`jev-case`, `modern-statarb`, `trade-flow`, all vm-222) | everything |
+| some sections | 15 | the missing sections' hooks are silent |
+| code, no `guard.toml` | 8 | nothing, silently |
+| no code marker, no `guard.toml` | 8 | nothing, correctly |
+
+The 15 and the 8:
+
+| Host | Repo | Declares | Last commit |
+| --- | --- | --- | --- |
+| bb | AIS-OS | ci | 2026-10-13 |
+| bb | aios | ci, spec | 2026-09-25 |
+| bb | claude-vm-standard | ci | 2026-10-12 |
+| bb | homepage-app | ci | 2026-08-25 |
+| bb | jrc_marketing | ci | 2026-08-24 |
+| bb | knowledge-system | ci | 2026-08-24 |
+| bb | newsletter | ci | 2026-08-24 |
+| bb | operations-predictive-mntnce | ci | 2026-08-24 |
+| bb | outreach | ci, tdd | 2026-08-25 |
+| bb | proxmox-estate | ci | 2026-09-17 |
+| vm-420 | jrc-web | ci | 2026-09-18 |
+| vm-428 | agent-value | spec | 2026-08-31 |
+| vm-428 | agentic_guardrails | ci | 2026-08-13 |
+| vm-428 | aios | ci, spec | 2026-09-25 |
+| vm-428 | homepage-app | ci | 2026-08-31 |
+| vm-225 | crawl4ai | — | 2025-05-12 |
+| vm-225 | doc-read | — | 2026-01-04 |
+| vm-225 | generic-docs-crawler | — | 2025-05-02 |
+| vm-420 | ais-os-cockpit | — | 2026-05-29 |
+| vm-421 | predictive-failure-agent | — | 2026-05-25 |
+| vm-423 | log-opt | — | 2026-09-06 |
+| vm-428 | knowledge-scout/knowledge-scout | — | 2026-03-23 |
+| vm-428 | ops-pred | — | 2026-06-01 |
+
+On vm-222 nothing was added to `~/.claude` on 2026-10-12: the enforcement created there is the three
+repos' own `guard.toml` and `specs/`. It is correct and it is local to those repos.
+
+## The change (`claude-config`, one file of logic)
+
+`hooks/guard.py`, 93 new checks in `tests/guard-onboarding-tests.sh` (41 of 41 mutants of the new
+code killed), `make check` rc=0. Two adversary rounds: NO-GO, then GO.
+
+1. **Absence is refused.** A repo that tracks `pyproject.toml`, `package.json` or `src/` and has no
+   `guard.toml`, or a `guard.toml` missing any of `[tdd] [spec] [review] [ci]`, is announced on every
+   prompt and its behaviour-changing commits are refused. The way out is written down:
+   `[off] spec = "<reason>"`, or `[off] all = "<reason>"`.
+2. **TDD at the commit.** Guarded `.py` whose content a commit adds or modifies, with no test in the
+   same commit, is refused, however the file was edited. Deletions, pure renames, mode changes,
+   message-only amends and merge conclusions are not asked. `[tdd] exempt = [...]` names a file with
+   no testable seam.
+3. **Sprint before the first source edit**, in a repo with `[spec]`.
+
+Not built, from the note's seven: the Tier 0 prose line (5), because the `context` hook now says it
+mechanically; the single onboarding command (2, first half) and the weekly audit (6, 7), which are
+phase 6 below.
+
+## Phases
+
+| # | Phase | Hosts | Command | Verification | Rollback |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Land the code | none | merge PR #12 once CI is green; `git -C ~/Claude-Workspace/sources/claude-config pull --ff-only` | `make check` rc=0 on `master` | revert the merge |
+| 1 | trade-flow's guard suite | vm-222 (192.0.2.22) | in a session on vm-222: give `test_writing_source_after_touching_tests_is_allowed` an active sprint in its fixture | `make check` there, against the new `guard.py` | — |
+| 2 | Preflight | all | `ansible/scripts/preflight.sh` | ALL PASS table | — |
+| 3 | Canary, dry | vm-420 (192.0.2.20) | `ansible-playbook deploy-claude-standard.yml --limit vm-420 --check --diff` | diff is `hooks/guard.py`, `house/enforcement.md`, two `SKILL.md` | nothing written |
+| 4 | Canary, real | vm-420 | same, without `--check` | `verify.yml --limit vm-420` green; the probe below | see *Rollback* |
+| 5 | Fleet | the other 8 | `ansible-playbook deploy-claude-standard.yml` | `verify.yml` green on 9; second deploy `changed=0` | see *Rollback* |
+| 6 | bb and bb-laptop | 192.0.2.15, bb-laptop | `git -C ~/.claude pull --ff-only` on each | the probe below, in `~/projects/proxmox-estate` | `git -C ~/.claude reset --hard @{1}` |
+| 7 | The backstop (next PR) | — | `guard.py audit` mode, called by the estate watchdog per host | a planted bare repo appears in the report | — |
+
+**The probe, phases 4 and 6.** Proves the refusal fires on the host, not that the file arrived:
+
+```bash
+ssh leif@192.0.2.20 'cd ~/projects/jrc-web && echo "{\"cwd\":\"$PWD\"}" | python3 ~/.claude/hooks/guard.py context'
+```
+
+Expected: `Half onboarded: .claude/guard.toml does not declare [tdd], [spec], [review] in a form its
+hook can use.`
+
+## What happens after phase 5
+
+The 23 repos above are refused at their next behaviour-changing commit and say so at the next
+prompt. Nothing has to be onboarded in advance: each repo is declared when it is next worked in, by
+the session that is working in it. Docs-only commits and pushes are unaffected.
+
+`crawl4ai` on vm-225 is an upstream clone and will be announced on every prompt in a session there
+until it gets an untracked `.claude/guard.toml` with `[off] all = "<reason>"`. Whether the other
+seven are ours to onboard or to opt out is a decision per repo.
+
+The `context` hook costs one more `git` call per prompt: median 35.0 ms before, 47.9 ms after
+(30 runs each, on bb, four directories).
+
+## Rollback
+
+`hooks/` is mirrored by checksum, so reverting the merge, pulling the golden checkout and redeploying
+restores the old `guard.py` on every VM. A `guard.toml` that gained an `[off]` table in the meantime
+is harmless to the old guard, which does not read it.
+
+## Not verified
+
+- **Phase 1 is a real dependency.** Run against the new `guard.py`, trade-flow's
+  `tests/test_claude_guards.py` is 198 passed, 1 failed (199 passed against the current one; measured
+  on bb with a copy of the file). trade-flow's `make check` runs that suite against the installed
+  hook, so after phase 5 its pre-push gate is red until the fixture is fixed. Whether CI is also
+  affected: no, by the suite's own header it skips on a runner. Not run there.
+- **A commit with a pathspec is judged on the index, not on the named paths**
+  (`git commit -m x src/a.py` exits 0 on unstaged source). Found by the second review, inherited from
+  the `spec` rule, listed first under known gaps in `house/enforcement.md`. Not fixed.
+- The audit looked two levels deep under three roots. A repo elsewhere on a host is not in the 34.
+- The three markers decide who is asked. Of the 8 silent repos, `bot` (vm-224, 4 code files) and
+  `justresults-gtm` (bb, 2) hold code and none of the markers, and stay silent.
+- `[tdd]` guards `.py` only (unchanged). A TypeScript or Vue change is not held to a test by either
+  hook.
+- `git commit --dry-run` is judged as a commit, and `ls -la && git commit` as `commit -a`.
+- `ci`, `review` and `spec`'s log rule read `guard.toml` from the session cwd. Measured for `ci`: a
+  failing gate refuses `git push` from the repo root (exit 2) and passes it from `src/deep` (exit 0).
+  Pre-existing and not fixed by this change; the new checks resolve the root.
+- Rollback by redeploy has not been exercised for `hooks/`.
+- bb-laptop was not audited (not in `claude_vms`).
