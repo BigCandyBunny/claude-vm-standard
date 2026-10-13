@@ -140,7 +140,7 @@ is harmless to the old guard, which does not read it.
 | # | Phase | Result |
 | --- | --- | --- |
 | 0 | Land the code | PR #12 merged as `4a3d57c`, CI green on `master`; golden checkout pulled |
-| 1 | trade-flow's guard suite | **open**: Leif fixes the fixture on vm-222. Until then trade-flow's pre-push gate is red there |
+| 1 | trade-flow's guard suite | closed: trade-flow `3728c92` (#200). On vm-222 against the installed guard, `tests/test_claude_guards.py` is 199 passed; `verify.yml --limit vm-222` is `ok=63 failed=0` |
 | 2 | Preflight | 20 checks, ALL PASS, before the canary and again before the fleet |
 | 3 | Canary, dry | `changed=3`: `guard.py`, `enforcement.md`, `ci-standard/SKILL.md`, `sdd-start/SKILL.md` |
 | 4 | Canary, real | vm-420 `changed=3 failed=0`; `verify.yml` `ok=63 changed=0 failed=0`; second deploy `changed=0` |
@@ -177,3 +177,21 @@ active sprint, `jev-case` reports none active.
 
 bb's ten half-onboarded repos were not re-probed one by one; `proxmox-estate` reports
 `Half onboarded: … [tdd], [spec], [review]`. This repo is one of the ten.
+
+### After the rollout, same day
+
+**bb's ten repos are declared**, each by a PR that passed its own gate locally and in CI:
+AIS-OS #2, aios #16, claude-vm-standard #64, homepage-app #8, jrc-marketing #3, knowledge-system #2,
+newsletter #2, ops-pred #3, outreach #2, proxmox-estate #4. `[spec]` is on in six (aios,
+homepage-app, knowledge-system, newsletter, ops-pred, outreach) and opted out with a reason in four.
+outreach's checkout on bb stays half onboarded until `feat/ostfold-kommuner` takes `main`.
+
+**aios did not need vm-428.** Its gate needs redis on `localhost:6379`. `redis-server` is installed
+on bb (Homebrew) and was not running. With a throwaway instance started for the push, `make check`
+on bb is 630 passed, 5 skipped.
+
+**The adversary changed** (`claude-config` #13, on all eleven machines): a NO-GO needs a blocker or
+a major, a second round is a delta, and the full suite is the gate's. trade-flow ships its own
+`.claude/agents/adversary.md`, which shadows it; that file is unchanged.
+
+Open: the 14 undeclared repos on the VMs, and phase 7.

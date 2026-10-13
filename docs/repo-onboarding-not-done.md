@@ -1,6 +1,9 @@
 # Why the repos were not onboarded on 2026-10-13, and what it takes
 
 **Written**: 2026-10-13, after the rollout in `docs/plans/onboarding-enforcement-plan.md`.
+**Status, later the same day**: the ten repos on bb are declared, and the trade-flow fixture and
+`claude-vm-standard`'s own declaration are closed (see the plan's *Outcome*). What follows is the
+statement as written; of its 24 repos, the 14 on the VMs remain.
 **Question asked**: why were all VMs and their repositories not onboarded, when earlier work managed it?
 
 ## State after the rollout
