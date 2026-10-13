@@ -194,4 +194,23 @@ on bb is 630 passed, 5 skipped.
 a major, a second round is a delta, and the full suite is the gate's. trade-flow ships its own
 `.claude/agents/adversary.md`, which shadows it; that file is unchanged.
 
-Open: the 14 undeclared repos on the VMs, and phase 7.
+**The 14 on the VMs**, later still. Twelve are declared or opted out; a re-probe of every repo on
+the nine VMs reports two undeclared, both held back by uncommitted work in the checkout.
+
+| How | Repos |
+| --- | --- |
+| Already declared on GitHub, checkout fast-forwarded | jrc-web (vm-420), aios and homepage-app (vm-428) |
+| Declared by PR from a clone on bb, checkout fast-forwarded | log-opt #1 (vm-423), agent-value #1 (vm-428) |
+| Opted out as dormant by PR, `[off] all` with the last commit date | ais-os-cockpit #1, predictive-failure-agent #1, doc-read #1 |
+| Opted out by an untracked local file | crawl4ai, hermes/hermes-agent, hermes/hermes-agent-next (vm-225); knowledge-scout (vm-428) |
+| Declared on GitHub, checkout **not** updated | agentic_guardrails #4 (on `feat/ci-gate`, 1 commit ahead, 1 file modified); ops-pred (a modified `README.md` blocks the fast-forward). Both vm-428 |
+
+- **log-opt got a gate, not an opt-out.** Fresh clone on bb: ruff format and check clean, pyright 0
+  errors, 49 tests passed. `make check`, `ci.yml`, sprint `001-one-gate-command`, and `Gate`
+  required on `main` with `enforce_admins`.
+- **agent-value has `[off] ci`.** `make gate` exists but needs Postgres through docker compose and
+  no workflow runs it; bb has no docker, so it was not run. To be wired from vm-428.
+- **knowledge-scout's origin is gone.** `git ls-remote` from vm-428 answers "Repository not found",
+  and the checkout holds 7 modified and 43 untracked files that exist nowhere else.
+
+Open: the two checkouts above, outreach's on bb (`feat/ostfold-kommuner`), and phase 7.
