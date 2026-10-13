@@ -2,7 +2,7 @@
 
 Ships the `guard.py` change in `claude-config` PR #12 (`feat/onboarding-is-not-optional`, `08ebfb2`)
 to every host. Source: `~/Downloads/sdd_tdd_enforcement_miss.md` (modern-statarb, vm-222, 2026-10-12).
-**Not run. Every phase, the merge included, waits for approval.**
+**Run on 2026-10-13, phases 0 and 2 to 6; the result is under *Outcome* at the end.**
 
 ## What was found, 2026-10-13
 
@@ -134,3 +134,46 @@ is harmless to the old guard, which does not read it.
   Pre-existing and not fixed by this change; the new checks resolve the root.
 - Rollback by redeploy has not been exercised for `hooks/`.
 - bb-laptop was not audited (not in `claude_vms`).
+
+## Outcome (2026-10-13)
+
+| # | Phase | Result |
+| --- | --- | --- |
+| 0 | Land the code | PR #12 merged as `4a3d57c`, CI green on `master`; golden checkout pulled |
+| 1 | trade-flow's guard suite | **open**: Leif fixes the fixture on vm-222. Until then trade-flow's pre-push gate is red there |
+| 2 | Preflight | 20 checks, ALL PASS, before the canary and again before the fleet |
+| 3 | Canary, dry | `changed=3`: `guard.py`, `enforcement.md`, `ci-standard/SKILL.md`, `sdd-start/SKILL.md` |
+| 4 | Canary, real | vm-420 `changed=3 failed=0`; `verify.yml` `ok=63 changed=0 failed=0`; second deploy `changed=0` |
+| 5 | Fleet | the other 8 `changed=3 failed=0`; `verify.yml` `failed=0 changed=0` on 9; second deploy `changed=0` on 9 |
+| 6 | bb and bb-laptop | `git -C ~/.claude pull --ff-only` on each, both at `4a3d57c` |
+| 7 | The backstop | not started |
+
+All eleven machines carry `hooks/guard.py` sha256 `b2c6d33a8e1f…` (read on each host after the deploy).
+
+**The suite ran on Linux.** `tests/guard-onboarding-tests.sh` against the installed guard on vm-420
+(Python 3.12.3): 93 of 93. Before this it had only run on bb.
+
+**What each VM repo is now told**, from `guard.py context` run on the host in each repo under
+`~/projects` (two levels):
+
+| Host | Half onboarded | Not onboarded |
+| --- | --- | --- |
+| vm-420 | jrc-web | ais-os-cockpit |
+| vm-421 | | predictive-failure-agent |
+| vm-423 | | log-opt |
+| vm-225 | | crawl4ai, doc-read, hermes/hermes-agent, hermes/hermes-agent-next |
+| vm-428 | agent-value, agentic_guardrails, aios, homepage-app | ops-pred, knowledge-scout |
+
+14 on the VMs, where the audit predicted 13. Two differences, both from the audit and not the guard:
+
+- `generic-docs-crawler` (vm-225) is quiet. The audit counted its marker by `exists()`; the guard asks
+  git, and git does not track it.
+- `hermes/hermes-agent` and `hermes/hermes-agent-next` (vm-225) are repos nested inside the `hermes`
+  repo. The audit did not descend into a directory that was itself a repo. They are upstream code:
+  `[off] all = "<reason>"` in an untracked `.claude/guard.toml` is what quiets them, as for `crawl4ai`.
+
+On vm-222 the three declared repos are unchanged: `modern-statarb` and `trade-flow` report their
+active sprint, `jev-case` reports none active.
+
+bb's ten half-onboarded repos were not re-probed one by one; `proxmox-estate` reports
+`Half onboarded: … [tdd], [spec], [review]`. This repo is one of the ten.
