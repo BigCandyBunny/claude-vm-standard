@@ -61,3 +61,8 @@ compdef _dirs d
 # PATH exports are gone.
 [ -f "$HOME/.local/bin/env" ] && . "$HOME/.local/bin/env"
 command -v uvx >/dev/null 2>&1 && eval "$(uvx --generate-shell-completion zsh)"
+
+# gcloud completion, where the apt package google-cloud-cli is installed (.22). Its
+# path is /usr/share, not the /usr/lib/google-cloud-sdk/*.zsh.inc an earlier
+# hand-edit sourced: apt ships neither file there, so that guard never fired.
+[ -f /usr/share/google-cloud-sdk/completion.zsh.inc ] && . /usr/share/google-cloud-sdk/completion.zsh.inc

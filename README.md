@@ -301,7 +301,9 @@ holds the only copy. It is that host's file minus the duplicated `starship init`
 redundant PATH exports (`~/.zprofile` owns PATH), with two lines guarded: `~/.local/bin/env` and the
 `uvx` completion are absent on the appliance hosts — `.26` (NFS), `.29` (docker/cloudflared) and
 `.30` (n8n) run no Python and have no `uv` by design — and unguarded they print an error on every
-interactive shell there.
+interactive shell there. Since 2026-10-21 a third guarded line sources gcloud's zsh completion from
+`/usr/share/google-cloud-sdk/completion.zsh.inc`, which exists only where the apt package
+`google-cloud-cli` is installed (`.22` today); everywhere else it is a no-op.
 
 `tmux` is deliberately out of scope, as is the MacMini control node: the play targets `linux_vms`.
 
