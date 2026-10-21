@@ -1,6 +1,9 @@
 export STARSHIP_CONFIG=~/.config/starship.toml
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
+# A Mac forwards LC_CTYPE=UTF-8, which Linux does not know, so æøå fell back to POSIX.
+# LC_CTYPE only: LC_ALL would also change collation and date formats.
+export LC_CTYPE=en_US.UTF-8
 
 # Load Starship
 eval "$(starship init zsh)"

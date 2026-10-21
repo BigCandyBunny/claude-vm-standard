@@ -282,7 +282,9 @@ Ghostty/tmux pane looks the same whichever host it is attached to. It deploys `~
 `~/.config/starship.toml` and `~/.config/micro/settings.json` from `ansible/files/`, installs
 `micro`, and pins `starship` to a single version declared once as `starship_version`. Since
 2026-09-16 the `.zshrc` also carries `alias lg=lazygit` and `EDITOR=nvim`, for the tools the
-dev-tools standard installs.
+dev-tools standard installs. Since 2026-10-21 the prompt is `.22`'s two-line layout (input on its
+own line, so a long command gets the full width), and the `.zshrc` pins `LC_CTYPE=en_US.UTF-8`
+so æøå survive the Mac's forwarded `LC_CTYPE=UTF-8`; the play asserts `en_US.utf8` exists.
 
 **Why this one installs when `deploy-claude-standard.yml` asserts.** The difference is ownership,
 not inconsistency. Claude Code's prerequisites have an owner — template 8003 bakes `ruff` and

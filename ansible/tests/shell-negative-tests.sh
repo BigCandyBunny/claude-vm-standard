@@ -103,9 +103,9 @@ build_fixture
 rm -f "$FIXTURE/.config/starship.toml"
 run_case "missing starship.toml" "missing or"
 
-# 4. The .22 / .26 case: a locally customised prompt.
+# 4. A locally customised prompt (the .22 / .26 drift of 2026-08-14).
 build_fixture
-echo 'add_newline = true' >> "$FIXTURE/.config/starship.toml"
+echo 'scan_timeout = 1' >> "$FIXTURE/.config/starship.toml"
 run_case "customised starship.toml" "differs from the standard shell file"
 
 # 5. micro's settings absent.

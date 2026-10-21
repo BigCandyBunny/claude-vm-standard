@@ -129,6 +129,22 @@
             mode: "0644"
           register: zprofile_line
 
+        # The zshrc pins LC_CTYPE=en_US.UTF-8. On a host without that locale every
+        # shell falls back to POSIX with a warning, and æøå break again in silence.
+        - name: List the host's locales
+          ansible.builtin.command: locale -a
+          register: host_locales
+          changed_when: false
+          check_mode: false
+
+        - name: Assert the locale the zshrc pins exists
+          ansible.builtin.assert:
+            that: "'en_US.utf8' in host_locales.stdout_lines"
+            fail_msg: >-
+              {{ inventory_hostname }} has no en_US.utf8 locale, which the standard
+              zshrc pins as LC_CTYPE. Run `sudo locale-gen en_US.UTF-8` on it.
+            success_msg: "en_US.utf8 is generated."
+
         # validate: runs `zsh -n` on the staged temp file ON THE TARGET, and Ansible
         # refuses to move it into place if that is non-zero. A standard that would
         # break interactive login therefore cannot land; the old file survives and
