@@ -293,6 +293,87 @@ else
   bad "host list agreement" "deploy=${dep:-?} preflight=${pre:-?} watchdog=${wat:-?}"
 fi
 
+# --- 10. an author host's OWN ~/.claude must be current --------------------
+# Behind is harmless to the deploy (case 6) and it is not harmless to the host:
+# its hooks and house rules are whatever it last pulled. On 2026-10-23 bb and
+# bb-laptop were both 9 commits behind, bb running a guard.py ten days old, and
+# nothing said so -- the unpushed check had judged both machines and passed them.
+# A separate fact with a separate fix, so a separate check.
+print -r -- ""
+eval "$(sed -n '/^check_standard_current() {/,/^}/p' "$WATCHDOG")"
+if ! typeset -f check_standard_current >/dev/null; then
+  bad "check_standard_current" "could not extract it from $WATCHDOG"
+else
+  build_repo
+  out=$(check_standard_current localhost); rc=$?
+  if (( rc == 0 )) && [[ "$out" == *current* ]]; then
+    ok "a checkout level with origin is current ($out)"
+  else
+    bad "current" "rc=$rc out=$out"
+  fi
+
+  build_repo
+  git -C "$TMP/work" commit -q --allow-empty -m "upstream work"
+  git -C "$TMP/work" push -q origin HEAD:master
+  git -C "$TMP/work" reset -q --hard HEAD~1
+  out=$(check_standard_current localhost); rc=$?
+  if (( rc == 1 )) && [[ "$out" == *"1 commit(s) behind"* && "$out" == *"pull --ff-only"* ]]; then
+    ok "a checkout behind origin fails, and prints the pull ($out)"
+  else
+    bad "behind" "expected rc=1, '1 commit(s) behind' and the pull, got rc=$rc out=$out"
+  fi
+
+  # Ahead is the unpushed check's finding, not this one's: one fact, one finding.
+  build_repo
+  printf 'a local rule\n' >>"$TMP/work/CLAUDE.md"
+  git -C "$TMP/work" commit -qam "local only"
+  out=$(check_standard_current localhost); rc=$?
+  if (( rc == 0 )); then
+    ok "a checkout ahead of origin is not this check's finding ($out)"
+  else
+    bad "ahead" "expected rc=0, got rc=$rc out=$out"
+  fi
+
+  ssh_stub() { return 255 }
+  out=$(check_standard_current some-host); rc=$?
+  if (( rc == 75 )) && [[ "$out" == *"not checked"* ]]; then
+    ok "a machine that does not answer is a note ($out)"
+  else
+    bad "host off" "expected rc=75, got rc=$rc out=$out"
+  fi
+  # A probe that could not look is check_standard_pushed's FAIL, on the same
+  # probe prefix. Failing here too made one fault two problems (adversary,
+  # 2026-10-23; CLAUDE.md §3 rule 3). So it is a note naming the owner -- never
+  # a pass, never "current".
+  ssh_stub() { return 8 }
+  out=$(check_standard_current some-host); rc=$?
+  if (( rc == 75 )) && [[ "$out" == *"cannot reach origin"* && "$out" == *"no unpushed standard on some-host"* && "$out" != *current* ]]; then
+    ok "cannot fetch: a note that names the check owning the failure ($out)"
+  else
+    bad "fetch failed" "expected rc=75 naming the owner, got rc=$rc out=$out"
+  fi
+  out=$(STANDARD_HOME="$TMP/no-such-dir" check_standard_current localhost); rc=$?
+  if (( rc == 75 )) && [[ "$out" == *"no ~/.claude checkout"* && "$out" == *"no unpushed standard on localhost"* ]]; then
+    ok "no checkout: a note, the failure is the unpushed check's ($out)"
+  else
+    bad "no checkout" "expected rc=75 naming the owner, got rc=$rc out=$out"
+  fi
+  # ...and the owner really does fail on the same input, or the note hides it.
+  out=$(STANDARD_HOME="$TMP/no-such-dir" check_standard_pushed localhost); rc=$?
+  if (( rc == 1 )); then
+    ok "the owning check still fails on it ($out)"
+  else
+    bad "owner" "check_standard_pushed passed a missing checkout: rc=$rc out=$out"
+  fi
+
+  # The watchdog must actually ask it, for every author host.
+  if grep -q 'check "standard current on \$h" check_standard_current "\$h"' "$WATCHDOG"; then
+    ok "the watchdog runs it for every author host"
+  else
+    bad "wiring" "estate-watchdog.sh never calls check_standard_current per host"
+  fi
+fi
+
 print -r -- ""
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

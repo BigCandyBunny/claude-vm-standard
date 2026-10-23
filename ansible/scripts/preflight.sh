@@ -179,6 +179,21 @@ if want deploy; then
   check "golden checkout current" bash -c \
     "git -C '$GOLDEN_SRC' fetch -q origin && \
      test \"\$(git -C '$GOLDEN_SRC' rev-parse HEAD)\" = \"\$(git -C '$GOLDEN_SRC' rev-parse @{u})\""
+  # The deploy's mirrors (`delete: true`) only REPORT a removal if rsync applies
+  # --out-format to deletions, which is what ansible.posix.synchronize counts.
+  # macOS's openrsync does not: on 2026-10-23 the check run said `ok` for
+  # vm-222's skills while 15 skill dirs were about to go, so a removal-only
+  # deploy reads changed=0. Asked of the binary the deploy pins
+  # (`ansible_rsync_path` in deploy-claude-standard.yml; the default below is
+  # the same path, and preflight-negative-tests.sh fails if they differ), by
+  # making it delete one file in a dry run. Judged line by line, so a prefix on
+  # one line and a bare deletion on another cannot add up to a pass.
+  check "rsync reports removals" bash -c '
+    s=$(mktemp -d); d=$(mktemp -d); trap "rm -rf \"$s\" \"$d\"" EXIT
+    touch "$d/extra"
+    out=$("$0" -r --dry-run --delete-after --out-format="<<CHANGED>>%i %n%L" "$s/" "$d/" 2>&1) || exit 1
+    grep -qE "^<<CHANGED>>\*deleting +extra$" <<<"$out" && exit 0
+    echo "$0 deletes without reporting it: $out"; exit 1' "${PREFLIGHT_RSYNC:-/opt/homebrew/bin/rsync}"
   # Only the AHEAD direction can hurt: the VMs would get an older standard than
   # the machine that authored it. Behind is harmless — origin already has more.
   # Untracked files count, which is the half a commit-count misses: on the day
@@ -229,6 +244,7 @@ if (( ${#FAILURES} )); then
       "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;
       "golden checkout clean") print -r -- "  git -C $GOLDEN_SRC status" ;;
       "golden checkout current") print -r -- "  git -C $GOLDEN_SRC pull --ff-only" ;;
+      "rsync reports removals") print -r -- "  brew install rsync   # GNU rsync at /opt/homebrew/bin/rsync, the path the deploy pins" ;;
       "no unpushed standard here"*) print -r -- "  git -C ~/.claude status   # commit and push, or it exists nowhere else" ;;
       "no unpushed standard on "*)  print -r -- "  ssh ${f##* on } 'cd ~/.claude && git status'" ;;
       ssh\ *)                print -r -- "  ssh-add ~/.ssh/id_ed25519   # then: $f" ;;

@@ -38,6 +38,14 @@
     # permissions.defaultMode, which this play deliberately does not ship
     # (verify.yml asserts permissions is null on every VM).
     golden_author_exempt: "settings.json"
+    # The control node's rsync, pinned. synchronize otherwise runs `rsync` from
+    # ansible-playbook's PATH, and macOS's /usr/bin/rsync is openrsync, which
+    # prints deletions without the --out-format prefix the module counts: on
+    # 2026-10-23 a check run called vm-222's skills `ok` while 15 dirs were
+    # about to go. Homebrew's GNU rsync reports them. preflight.sh probes this
+    # same path ("rsync reports removals"); preflight-negative-tests.sh pins
+    # the agreement.
+    ansible_rsync_path: /opt/homebrew/bin/rsync
     # Escape hatch for a deliberate deploy of an older state: -e allow_stale_source=true
     allow_stale_source: false
     # What the standard has RETIRED. A merge can only add, so without this list a
@@ -350,6 +358,11 @@
         rsync_opts:
           - "--checksum"
           - "--exclude=__pycache__"
+          # Claude Code's copy of the account's claude.ai skills, never the
+          # standard's. Excluded, so --delete leaves it alone: it was deleted on
+          # every run and recreated by the next session (vm-222, 2026-10-23).
+          # tests/test_deploy_mirror.py runs this task against a fixture.
+          - "--exclude=/synced/"
 
     - name: Mirror the user-global commands/ (project-local commands untouched)
       ansible.posix.synchronize:

@@ -135,6 +135,23 @@ make_repo() {  # make_repo <name>
 make_repo golden
 make_repo author
 
+# The control node's rsync, as fixtures: the deploy's removals are only reported
+# if rsync applies --out-format to deletions. GNU rsync does
+# (`<<CHANGED>>*deleting   extra`, captured on vm-222's 3.2.7); macOS's
+# openrsync prints a bare `*deleting extra` (captured on bb, 2026-10-23), which
+# ansible.posix.synchronize cannot count. Every passing case gets the GNU shape,
+# so this suite judges preflight, not whichever rsync the runner has.
+stub_rsync() {  # stub_rsync <name> <body>
+  printf '#!/bin/sh\n%s\n' "$2" >"$FIXTURES/$1"; chmod +x "$FIXTURES/$1"
+}
+stub_rsync rsync-gnu       "echo '<<CHANGED>>*deleting   extra'"
+stub_rsync rsync-openrsync "echo '*deleting extra'"
+stub_rsync rsync-broken    "exit 3"
+# The prefix on one line and the bare deletion on another must not add up to a
+# pass (adversary, 2026-10-23): judged line by line.
+stub_rsync rsync-crossline "echo '<<CHANGED>>cd+++++++++ ./'; echo '*deleting extra'"
+export PREFLIGHT_RSYNC="$FIXTURES/rsync-gnu"
+
 # 8 — and a healthy set of preconditions still passes, so the cases above prove
 #     the checks fire rather than that the script is simply broken.
 run_case "a healthy deploy group passes" \
@@ -189,6 +206,53 @@ run_case "a warned host does not hide unpushed work elsewhere" \
      PREFLIGHT_AUTHOR_HOSTS=no-such-host.invalid,localhost \
      PREFLIGHT_AUTHOR_HOME="$FIXTURES/author"
 rm -rf "$FIXTURES/author/skills"
+
+# 13 — an rsync that deletes without saying so. On 2026-10-23 the deploy's
+#      check run reported the skills mirror `ok` on vm-222 while 15 skill dirs
+#      and synced/ were about to be deleted, and a removal-only deploy reports
+#      changed=0. The deletions happen; the report is what lies.
+run_case "an rsync that cannot report a removal fails" \
+  "FAIL   rsync reports removals" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author" \
+     PREFLIGHT_RSYNC="$FIXTURES/rsync-openrsync"
+
+# 14 — an rsync that cannot run has not answered, so it cannot pass either.
+run_case "an rsync that errors fails" \
+  "FAIL   rsync reports removals" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author" \
+     PREFLIGHT_RSYNC="$FIXTURES/rsync-broken"
+run_case "a missing rsync fails" \
+  "FAIL   rsync reports removals" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author" \
+     PREFLIGHT_RSYNC=/nonexistent-rsync
+
+run_case "a prefix on another line is not a reported removal" \
+  "FAIL   rsync reports removals" 1 deploy \
+  -- PREFLIGHT_GOLDEN_SRC="$FIXTURES/golden" \
+     PREFLIGHT_AUTHOR_HOSTS=localhost \
+     PREFLIGHT_AUTHOR_HOME="$FIXTURES/author" \
+     PREFLIGHT_RSYNC="$FIXTURES/rsync-crossline"
+
+# 15 — preflight must ask the rsync the deploy RUNS. synchronize resolves
+#      `ansible_rsync_path`, else `rsync` on the PATH of ansible-playbook; a
+#      PATH with /usr/bin first (vm-verify.sh, monthly-update.sh build one)
+#      selects openrsync. So the deploy pins the binary and preflight's default
+#      is that same path -- one value, two files, asserted here.
+dep_rsync=$(sed -n 's/^ *ansible_rsync_path: *\([^ #]*\).*/\1/p' deploy-claude-standard.yml | head -1)
+pre_rsync=$(sed -n 's/.*PREFLIGHT_RSYNC:-\([^}]*\)}.*/\1/p' scripts/preflight.sh | head -1)
+if [ -n "$dep_rsync" ] && [ "$dep_rsync" = "$pre_rsync" ]; then
+  printf 'ok    the deploy pins rsync, and preflight probes the same binary (%s)\n' "$dep_rsync"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  deploy ansible_rsync_path=%s, preflight default=%s\n' "${dep_rsync:-?}" "${pre_rsync:-?}"
+  FAIL=$((FAIL + 1))
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

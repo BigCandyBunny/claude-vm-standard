@@ -777,10 +777,59 @@ check_standard_pushed() {
   fi
 
   local note="$host $head"
-  (( behind > 0 )) && note="$note, ${behind} behind origin (harmless -- origin has more)"
+  (( behind > 0 )) && note="$note, ${behind} behind origin (nothing unpushed; check_standard_current reports it)"
   (( exempt > 0 )) && note="$note, $exempt_path modified locally (per-machine, exempt)"
   note="$note$also"
   echo "$note"
+  return 0
+}
+
+# Is this author host's OWN ~/.claude as new as origin?
+#
+# check_standard_pushed above asks the deploy's question -- could a VM get an
+# older standard than this machine holds -- and to it behind is harmless. To the
+# machine itself it is not: an author host's ~/.claude is a clone, and its hooks
+# and house rules are whatever it last pulled. The deploy never reaches it. On
+# 2026-10-23 bb and bb-laptop were both 9 commits behind, bb running a guard.py
+# ten days old, and both passed every check. A separate fact with a separate fix.
+#
+# Oracle: a live observation, every run. Writer: a human (the pull), so a FAIL.
+# Unreachable is a note (75), as in check_standard_pushed. So is every other
+# "could not look": the probe prefix (cd, fetch, @{u}) is the same as
+# check_standard_pushed's, which already FAILs on it -- failing here too made
+# one fault two problems (CLAUDE.md §3 rule 3). The note names that check.
+check_standard_current() {
+  local host="$1" probe out rc
+  local home="${STANDARD_HOME:-~/.claude}"  # literal tilde: see check_standard_pushed
+  probe="cd $home 2>/dev/null || exit 9
+    git fetch --quiet origin 2>/dev/null || exit 8
+    printf '%s %s' \"\$(git rev-list --count HEAD..@{u})\" \"\$(git rev-parse --short HEAD)\""
+  if [[ "$host" == "localhost" ]]; then
+    out=$(/bin/sh -c "$probe" 2>/dev/null); rc=$?
+  else
+    out=$("${SSH[@]}" "$host" "$probe" 2>/dev/null); rc=$?
+  fi
+  if (( rc == 255 )) && [[ "$host" != "localhost" ]]; then
+    echo "$host did not answer (off, asleep or off the network) -- not checked"
+    return 75
+  fi
+  local owner="not checked; 'no unpushed standard on $host' reports it"
+  case "$rc" in
+    0) ;;
+    9) echo "$host has no ~/.claude checkout -- $owner"; return 75 ;;
+    8) echo "$host cannot reach origin, so nothing was compared -- $owner"; return 75 ;;
+    *) echo "$host could not be read (rc $rc) -- $owner"; return 75 ;;
+  esac
+  local -a f
+  f=(${=out})
+  (( ${#f[@]} == 2 )) || { echo "$host returned an unreadable probe: ${out:0:60} -- $owner"; return 75; }
+  if (( f[1] > 0 )); then
+    local pull="git -C ~/.claude pull --ff-only"
+    [[ "$host" == "localhost" ]] || pull="ssh $host '$pull'"
+    echo "$host is ${f[1]} commit(s) behind origin at ${f[2]} -- its own hooks and house rules are older than the standard. Fix: $pull"
+    return 1
+  fi
+  echo "$host ${f[2]}, current"
   return 0
 }
 
@@ -1158,6 +1207,7 @@ run_checks() {
   # than only at deploy time, because that is the rate at which it goes wrong.
   for h in ${(s:,:)STANDARD_HOSTS}; do
     check "no unpushed standard on $h" check_standard_pushed "$h"
+    check "standard current on $h" check_standard_current "$h"
   done
   # The tree the deploy actually reads. Preflight asserts this too, but only
   # when someone is deploying; between deploys it can drift for weeks unseen.

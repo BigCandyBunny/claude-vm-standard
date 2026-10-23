@@ -47,8 +47,10 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 - `house/` — Tier 1, **mirrored** (`delete: true`, so removals propagate).
 - `hooks/guard.py` — the enforcement engine, mirrored.
 - `skills/` — the user-global set (`adversary`, `ci-standard`, `code-challenge`, `sdd-start`,
-  `storm-research`), mirrored.
-  Project-local `<repo>/.claude/skills` is never touched.
+  `storm-research`), mirrored: a skill the standard drops is deleted. `skills/synced/` is Claude
+  Code's copy of the account's claude.ai skills and is excluded, so the mirror leaves it alone.
+  Project-local `<repo>/.claude/skills` is never touched. A skill only one host's projects use
+  belongs there, not here: the 15 `vbt-*` skills went back to vm-222's `modern-statarb` on 2026-10-23.
 - `agents/` — `adversary`, `builder`, `scout`, `vue-adversary`, **additive**: each VM's own agents
   stay.
 - `projects/*/memory/*.md` — project memory notes, **additive**; see "Project memory" below for the
@@ -197,7 +199,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 284 checks in all:
+playbook, then the suites that need no fleet — 300 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -622,7 +624,7 @@ ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 19 tests; the weekly verify, both halves
 ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
-ansible/tests/authoring-host-tests.sh         # 18 tests; unpushed standard work, and the one list
+ansible/tests/authoring-host-tests.sh         # 26 tests; unpushed standard work, author hosts current, the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
 ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
 ```
@@ -695,7 +697,9 @@ The rule that generalises, and the reason the fix was worth more than the three 
 `golden_author_hosts`, plus the golden checkout the deploy reads. Preflight asks the same question,
 but only when someone is deploying — between deploys a machine can sit on unpushed work for weeks,
 which is precisely what had happened when this was written. `ahead` fails; `behind` passes and says
-so, since origin already has more; untracked files count, because a commit count cannot see the
+so, since origin already has more — and a second line per machine, **standard current on**, fails it
+(added 2026-10-23), because an author host's `~/.claude` is a clone the deploy never reaches: its own
+hooks are whatever it last pulled, and bb and bb-laptop had both sat 9 commits behind for ten days; untracked files count, because a commit count cannot see the
 2098 lines of skills that were sitting on `bb` in no commit at all; `settings.json` is exempt as
 per-machine. The probe sends a **literal** `~/.claude` rather than an expanded path — the first live
 run reported "no checkout" about `bb-laptop` because the control node's `/Users/leifnaess` had been
@@ -843,6 +847,7 @@ node, before any host is touched:
 | Any machine in `golden_author_hosts` has unpushed commits or uncommitted paths | **fails** — commit and push there, then pull |
 | A *remote* machine on that list is unreachable | **warns**, names the commit being deployed, continues |
 | The *control node's* own `~/.claude` cannot be read | **fails** — this machine cannot be asleep |
+| The control node's `rsync` deletes without reporting it (preflight only) | **fails** — `brew install rsync`; macOS's openrsync prints `*deleting` without the `--out-format` prefix `ansible.posix.synchronize` counts, so a removal-only deploy reads `changed=0` |
 
 The second check is the one no local state can answer: the checkout can match `origin` perfectly
 while some machine holds the newer work. A sleeping laptop must not block a deploy, so that case is
@@ -933,7 +938,7 @@ the loader is quiet and the *check* is loud: `preflight.sh env` and the watchdog
 ```
 ansible/scripts/preflight.sh                  # all groups
 ansible/scripts/preflight.sh proxmox fleet    # just those
-ansible/tests/preflight-negative-tests.sh     # 10 cases; a preflight must be able to fail
+ansible/tests/preflight-negative-tests.sh     # 16 cases; a preflight must be able to fail
 ```
 
 ## Verifying a host
@@ -942,7 +947,17 @@ cd ansible && ansible-playbook verify.yml        # whole fleet
 ansible-playbook verify.yml --limit vm-225       # one host
 ```
 `verify.yml` is **assert-only** — it installs nothing and deploys nothing, and reports `changed=0` on
-a healthy fleet. Run it after every deploy. The weekly run is scheduled:
+a healthy fleet. Run it after every deploy.
+
+Two of its checks ask what a host *does*, not what it holds (added 2026-10-23):
+- **`~/.claude` is a mirror, not a git clone.** vm-222's became a clone of claude-config on
+  2026-10-15, three PRs were committed from it, and every file still matched golden. A clone on a VM
+  is an author host nobody declared.
+- **`guard.py tdd` refuses, and allows after a red.** In a scratch repo, a source edit whose test
+  was never seen to fail must exit 2, and the same edit after a failing assertion must exit 0.
+  `guard.py context` exiting 0 is true of a guard that refuses nothing.
+
+The weekly run is scheduled:
 
 ```
 cp ansible/scripts/no.justresults.vm-verify.plist ~/Library/LaunchAgents/

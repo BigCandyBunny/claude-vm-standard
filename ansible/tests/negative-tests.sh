@@ -9,9 +9,11 @@
 # and claude_home=<fixture>), not a copy of its assertions, so the tests cannot
 # drift from the playbook they are testing.
 #
-# Coverage stops at the toolchain check: verify.yml fails fast, and asserting
-# ruff/pyright in a login zsh cannot pass on the control node, which is neither
-# an authoring machine nor a VM. Every case here runs before that point.
+# Coverage reaches the end of the first play. It stopped at the toolchain check
+# while bb's login zsh lacked ruff/pyright; on 2026-10-23 an intact fixture
+# passed verify outright, and case 17 now asserts that it does. If bb loses the
+# toolchain, case 17 fails and says so, rather than every later case quietly
+# failing for the wrong reason.
 #
 # Usage: ansible/tests/negative-tests.sh
 set -uo pipefail
@@ -317,6 +319,43 @@ else
   printf 'FAIL  settings.standard.json disagrees with %s/settings.json\n' "$GOLDEN"
   printf '      %s\n' "$out"
   FAIL=$((FAIL + 1))
+fi
+
+# 14. A ~/.claude that is a git clone. vm-222's became one on 2026-10-15, three
+#    claude-config PRs were committed from it on 2026-10-22, and every check
+#    passed: it was not an author host, so nothing looked. A VM is a mirror.
+build_fixture
+mkdir "$FIXTURE/.git"
+run_case "a ~/.claude that is a git clone is caught" "is a git clone"
+
+# 15-16. guard.py must REFUSE, not merely run. "guard.py runs clean" (rc 0 on
+#    `context`) passes a guard that refuses nothing. Both copies are stubbed, so
+#    the mirror checksum agrees and the fixture fails here for the stated reason.
+stub_guard() {  # stub_guard <exit code> -> GOLDEN points at a copy with that guard
+  STUB_GOLDEN="$(dirname "$FIXTURE")/golden"
+  rm -rf "$STUB_GOLDEN"; mkdir -p "$STUB_GOLDEN"
+  (cd "$REAL_GOLDEN" && tar --exclude=.git -cf - .) | (cd "$STUB_GOLDEN" && tar -xf -)
+  printf 'import sys\nsys.exit(%s)\n' "$1" > "$STUB_GOLDEN/hooks/guard.py"
+  GOLDEN="$STUB_GOLDEN"
+}
+REAL_GOLDEN="$GOLDEN"
+stub_guard 0; build_fixture
+run_case "a guard that never refuses is caught" "did not refuse"
+stub_guard 2; build_fixture
+run_case "a guard that refuses everything is caught" "refused it after a red"
+# A crash is loud, and must also be diagnosable: its stderr reaches the report.
+stub_guard '"guard crashed: boom"'; build_fixture
+run_case "a crashing guard's own error is in the report" "guard crashed: boom"
+GOLDEN="$REAL_GOLDEN"
+
+# 17. The baseline: an intact fixture passes verify outright. Without it every
+#    case above could pass because some check fails on ANY fixture.
+build_fixture
+if ansible-playbook verify.yml -e verify_hosts=localhost -e "claude_home=$FIXTURE" \
+     -e "golden_src=$GOLDEN" -i localhost, -c local >/dev/null 2>&1; then
+  printf 'PASS  an intact fixture passes verify end to end\n'; PASS=$((PASS + 1))
+else
+  printf 'FAIL  an intact fixture failed verify -- every case above is suspect\n'; FAIL=$((FAIL + 1))
 fi
 
 echo

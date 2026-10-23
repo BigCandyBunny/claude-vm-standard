@@ -1,0 +1,184 @@
+# Rollout plan — the corrected standard on every VM and on .16
+
+Two things ship together, because they reach the same hosts through the same deploy:
+
+- the red-run tdd gate (`claude-config` branch `feat/red-run-gate`, worktree
+  `~/projects/claude-config-red-run`), adversary GO on 2026-10-23 after one NO-GO round;
+- the repair of what PR #20 (2026-10-22, authored in vm-222's `~/.claude` clone) put into the
+  standard.
+
+**Status: awaiting approval. Only the branch's local commits exist; no host has been touched.**
+
+## The standard, unchanged — no special cases
+
+```
+any author host ──PR──▶ claude-config (GitHub) ──pull──▶ bb checkout ──ansible──▶ every VM (mirror)
+```
+
+- **Author hosts** are bb and .16 (`GOLDEN_AUTHOR_HOSTS="bb-laptop,localhost"`). `~/.claude` there
+  is a clone of claude-config, updated by `git pull --ff-only`.
+- **Every VM**, vm-222 included, is a **mirror**: `~/.claude` is written by the deploy, never a clone.
+- Project-only tooling lives in that project's `.claude/`, never in the standard.
+
+## What was found, 2026-10-23
+
+| Fact | Command | Value |
+| --- | --- | --- |
+| vm-222's `~/.claude` is a clone | `git -C ~/.claude reflog` on .22 | since 2026-10-15 23:10 (`reset: moving to origin/master`) |
+| #20, #21, #22 committed there | same reflog | branches `chore/vbt-skills-and-memory`, `docs/data-calendar-amendment`, `docs/ci-vbt-ssh` |
+| vm-222 not an author host | bb `.env` | `GOLDEN_AUTHOR_HOSTS="bb-laptop,localhost"` |
+| work origin lacks, on .22 | `git status` on .22 | 2 modified, 4 untracked memory paths |
+| #20 into the standard | `git show --stat 63ccb64` | 15 `skills/vbt-*`; `settings.json` rewritten; allowlist narrowed; `.gitignore` lost `!/README.md`; memory from 5 projects |
+| vbt skills left their project | `ls ~/projects/modern-statarb/.claude/skills` on .22 | empty |
+| .16 is clean, only stale | `git status -sb` on .16 | clean, behind 9, last pull 2026-10-13 |
+| .16 did not supply #20's files | sha of `settings.json` | .16 = pre-#20 `1d6ff08`; #20 = `bea25cd` |
+| bb is stale too | `git status -sb` on bb | behind 9, guard.py from 2026-10-13 |
+
+## Phases
+
+### 0. Preflight
+
+`ansible/scripts/preflight.sh` from bb; show the table; stop on any FAIL. Then
+`ansible-inventory --graph claude_vms` and echo the hosts back.
+
+### 1. claude-config: one PR that carries the corrected standard (no host touched)
+
+On `feat/red-run-gate`, test-first where there is code:
+- done: allowlist restored (`624f712`), red-run gate (`1b12d4f`, `b838085`, `1e5c10d`);
+- `skills/vbt-*` removed from the standard (all 15);
+- `settings.json` restored to pre-#20 (`1d6ff08`, identical to .16's live file);
+- `.gitignore` gets `!/README.md` back.
+
+#20's project memory (`projects/*/memory/*.md`) stays. It is trade-flow's notes, which the standard
+carries by design, not a rule change. Push, PR. **Leif merges.**
+Rollback: revert the merge.
+
+**Done 2026-10-23:** `dec5906` removes the 15 skills, restores `settings.json` (sha `1d6ff08`) and
+`.gitignore`. It touches no `[review]` path, so no further review round (house/enforcement.md). The
+pre-push gate passed. PR: https://github.com/BigCandyBunny/claude-config/pull/23.
+
+Decided by Leif: .22's 6 memory paths are **discarded**; the vbt skills go to `modern-statarb`
+first; the other .22 repos using vbt are handled locally on .22, and modern-statarb's work is rebuilt.
+
+### 2. vm-222: put the vbt skills where they belong, then make it a mirror again
+
+Ordered so that nothing is lost, because a deploy rsyncs `skills/` with `delete: true`:
+1. Leif decides on the 6 memory paths (push via PR from bb, or discard).
+2. Copy `~/.claude/skills/vbt-*` into the `.claude/skills/` of the .22 project(s) that use them.
+   **Leif streamlines which.** Until then the copy goes into `modern-statarb`, where they came from.
+3. `mv ~/.claude/.git ~/.claude/backups/claude-config.git.2026-10-23`. That makes the directory a
+   mirror again; reversible by moving it back.
+4. Deploy with `--limit vm-222`, then `verify.yml --limit vm-222`.
+Rollback: move `.git` back; the skills remain in the project either way.
+
+**Done 2026-10-23**, after PR #23 merged (`703af76`), checkout pulled, preflight 20/20 PASS:
+- memories: 15 `.md` files across the 6 paths into
+  `~/.claude/backups/claude-config-clone.2026-10-23/discarded-memories.tgz`, then removed. Clone
+  status after: 0 lines.
+- 15 `vbt-*` skills copied into `~/projects/modern-statarb/.claude/skills/`, sha1 identical, untracked
+  (modern-statarb is on `014-illustrative-day` with WIP; nothing committed there).
+- `~/.claude/.git` moved to `…/claude-config-clone.2026-10-23/claude-config.git`.
+- deploy `--limit vm-222`: `changed=3`; `~/.claude/skills` = the 5 standard skills; `guard.py`
+  sha1 `4770afde3799` = golden. verify `--limit vm-222`: `ok=63 changed=0 failed=0`. Second deploy:
+  `changed=0`.
+- the deploy also removed `~/.claude/skills/synced/` (284 entries, Claude Code's claude.ai skill sync).
+  vm-420 and vm-224 have none, so .22 now matches them.
+
+**Found while doing it — the deploy cannot report a removal.** The control node's `/usr/bin/rsync` is
+openrsync (protocol 29). It prints deletions as `*deleting …` without the `--out-format` prefix
+`<<CHANGED>>` that `ansible.posix.synchronize` counts. So the check run reported the skills task `ok`
+with 15 skill dirs and `synced/` about to go, and a deploy whose only change is a removal reports
+`changed=0`. The deletions do happen. What fails is the report. Phase 3 gets a case: a fixture with an
+extra skill dir must make the mirror task report `changed`. The fix candidates are to install
+GNU rsync on bb and point `rsync_path`/PATH at it, or `--itemize-changes` parsing. Decide in phase 3.
+
+### 3. Make the defect loud, so it cannot recur silently (this repo, test-first)
+
+- `verify.yml`: **a deploy target whose `~/.claude/.git` exists fails.** That would have fired on
+  2026-10-15. Red first in `tests/negative-tests.sh`: a fixture `~/.claude` with a `.git` must fail
+  verify.
+- `estate-watchdog.sh`: an author host's `~/.claude` **behind** `origin/master` is a finding, with
+  `git -C ~/.claude pull --ff-only` printed beside it. Covers bb and .16, both stale 10 days with
+  nothing saying so. Red first in `tests/authoring-host-tests.sh`.
+- `verify.yml`: `guard.py tdd` must **refuse** a fixture edit (no red run → exit 2) and allow it after a
+  red (exit 0), next to `Assert guard.py runs clean` (`verify.yml:520`), whose rc=0 can't fail.
+
+**Done 2026-10-23 on branch `feat/mirror-invariants`**, each case red before its change:
+
+| Check | Suite | Result |
+| --- | --- | --- |
+| `check_standard_current`, per author host, in the watchdog | `authoring-host-tests.sh` | 25/25; 6 red against a stub |
+| verify: `~/.claude` is not a clone | `negative-tests.sh` case 14 | red ("passed a broken fixture"), then green |
+| verify: `guard.py tdd` refuses without a red, allows after | cases 15-16, stubbed golden | red, then green |
+| verify: intact fixture passes end to end | case 17 | replaces the header's stale "stops at the toolchain" |
+| preflight: `rsync reports removals` | `preflight-negative-tests.sh` 13-14 | 14/14; 3 red first |
+
+Live: verify on vm-222 `ok=67 failed=0`, with the tdd smoke passing. vm-420 fails earlier, at the mirror
+checksum (`hooks/guard.py` out of date), which is expected until phase 4. `make check` rc=0.
+**preflight on bb now FAILs `rsync reports removals`** (openrsync), so phase 4 cannot start until bb
+has GNU rsync: `brew install rsync` (3.5.1; `/opt/homebrew/bin` precedes `/usr/bin` on bb's PATH).
+`aios-backup-pull.sh` also calls rsync and would pick it up if its PATH includes `/opt/homebrew/bin`.
+The gate total 294 in CLAUDE.md/README is the old 284 plus the 10 new checks, not a recount.
+
+**Adversary review of `f5afe7f`: GO, five minors, fixed in the next commit** (house rule: no
+further round). Each fix got a failing test first:
+1. `check_standard_current` returned FAIL on the same cd/fetch failures `check_standard_pushed` already
+   fails on, which made one fault two problems. It now returns a note naming the owning check.
+2. preflight probed `rsync` from its own PATH while the deploy used ansible-playbook's. The deploy
+   now pins `ansible_rsync_path: /opt/homebrew/bin/rsync` (`ansible.posix` 2.2.2,
+   `action/synchronize.py:233`), preflight probes the same path, and a test pins the agreement.
+   Proved by putting an openrsync `rsync` first on PATH: all 6 sync tasks still ran the pinned binary.
+3. The rsync probe matched across lines. It now matches line by line.
+4. The tdd smoke threw away the guard's stderr. A crash now shows its own error.
+5. `verify.yml`'s "toolchain probe cannot pass on the MacMini" comment was false. Rewritten.
+
+GNU rsync then exposed `skills/synced/`. Claude Code had recreated it on vm-222, the mirror
+deleted it on every run, and the deploy reported `changed`. The skills mirror now uses
+`--exclude=/synced/`, covered by `tests/test_deploy_mirror.py` (3/3, run against the real task, and the
+openrsync mutant is killed). vm-222 deploys twice with `changed=0` and `synced/` kept; verify gives
+`ok=67 failed=0`. bb has GNU rsync 3.5.1 (`brew install rsync`, by Leif).
+
+Seen in passing, not fixed: with `/usr/bin` first on PATH, `python3` is the system one, the dynamic
+inventory failed to run, Ansible parsed it as INI, and the deploy printed `skipping: no hosts matched`
+with **rc=0** (CLAUDE.md §4's 2026-08-01 hazard). `monthly-update.sh` guards this with its 5-host
+floor. The deploy itself has no such floor.
+
+### 4. Deploy to every VM
+
+From `ansible/`, after phase 1 is merged and the bb checkout is pulled:
+1. `ansible-playbook deploy-claude-standard.yml --check --diff --limit vm-420`
+2. `ansible-playbook deploy-claude-standard.yml --limit vm-420`, then `verify.yml --limit vm-420`
+3. `ansible-playbook deploy-claude-standard.yml`, `verify.yml`, then the deploy again: `changed=0`
+4. `make check-all` on bb (verify.yml changed)
+
+### 5. The author hosts: bb and .16
+
+The deploy does not reach them; the pull does.
+1. Diff each host's live `settings.json` against the merged one first: exempt from the dirty check, so
+   a pull could replace local keys unseen.
+2. `git -C ~/.claude pull --ff-only` on bb, then `ssh bb-laptop 'git -C ~/.claude pull --ff-only'`.
+3. Verify on each: `git status -sb` shows `master...origin/master` with nothing behind, and
+   `ls ~/.claude/skills | grep -c vbt` is 0.
+4. `launchctl kickstart -k gui/$(id -u)/no.justresults.estate-watchdog`, and read its report.
+Rollback: `git -C ~/.claude reset --hard 1928c49` (today's HEAD on both).
+
+## Assumptions not verified by a command
+
+- **A1** The other 8 VMs' `~/.claude` are mirrors (no `.git`). Phase 3's assert checks it on the
+  first verify.
+- **A2** Every house shell suite prints `  FAIL  <label>`. True for claude-config and this repo; phase
+  0 greps the rest. A repo that does not match is refused source edits.
+- **A3** The vbt skills are used only by repos on vm-222.
+- **A4** Where #20's `settings.json` and allowlist came from. Not .16, by sha; most likely .22's own
+  working tree.
+
+## Known gaps left open
+
+- Source written by `sed -i`, a heredoc or a script bypasses the `Write|Edit` hook, and a test edited
+  that way does not reset the red. Next slice: refuse Bash writes into a `[tdd] source` path.
+- Omission, not deception: a forged summary from a command that runs a test path still passes.
+- From the adversary review: `python -m unittest` output is not read; `BashOutput`/`Monitor` results
+  are not paired; a fixture edit under `tests/` resets the red; a red in repo A releases repo B;
+  `grep … tests/x.sh` counts as a run. UNVERIFIED: truncated output, a subagent's `transcript_path`.
+- `guard.py interactive` refuses `ssh -G <host>`, which only prints config (seen 2026-10-23 on bb's
+  stale guard; recheck after phase 5).

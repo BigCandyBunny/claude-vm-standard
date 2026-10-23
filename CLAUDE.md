@@ -67,7 +67,7 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
-ansible/tests/                       # 20 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 21 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -75,7 +75,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 284 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 300 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -96,15 +96,16 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
-ansible/tests/negative-tests.sh                        # 20 tests; breaks a fixture, asserts verify catches it
+ansible/tests/negative-tests.sh                        # 25 tests; breaks a fixture, asserts verify catches it
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
+python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
 ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
-ansible/tests/authoring-host-tests.sh                  # 18 tests; unpushed standard work, and the one machine list
-ansible/tests/preflight-negative-tests.sh              # 10 tests; preflight itself, against fixtures
+ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
+ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 9 tests; the insights runner and the Hermes digest
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40

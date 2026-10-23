@@ -20,9 +20,10 @@
 - name: Verify the Claude Code standard on every VM
   hosts: "{{ verify_hosts | default('claude_vms') }}"
   gather_facts: true
-  # Tagged so tests/shell-negative-tests.sh can select the shell play alone. That
-  # matters: this play's toolchain probe cannot pass on the MacMini control node,
-  # so without --tags the shell play would never be reached from a fixture run.
+  # Tagged so tests/shell-negative-tests.sh can select the shell play alone. A
+  # fixture run of this play must pass end to end on bb (negative-tests.sh case
+  # 17) -- but only while bb's login zsh carries the toolchain, so the shell
+  # suite does not depend on it: with --tags it reaches the shell play either way.
   tags: [claude]
 
   vars:
@@ -115,6 +116,26 @@
           All {{ standard_files.results | length }} files of the standard present
           ({{ house_modules | length }} house modules, {{ golden_skills | length }} skills,
           {{ golden_commands | length }} commands, {{ golden_agents | length }} agents).
+
+    # A VM is a mirror the deploy writes. vm-222's ~/.claude became a clone of
+    # claude-config on 2026-10-15, three PRs were committed from it on
+    # 2026-10-22, and nothing looked: it was not an author host, and every file
+    # still matched golden. A clone on a VM is an author host nobody declared.
+    - name: Stat ~/.claude/.git
+      ansible.builtin.stat:
+        path: "{{ claude_home }}/.git"
+      register: claude_home_git
+      changed_when: false
+
+    - name: Assert ~/.claude is a mirror, not a git clone
+      ansible.builtin.assert:
+        that: not claude_home_git.stat.exists
+        fail_msg: >-
+          {{ claude_home }} on {{ inventory_hostname }} is a git clone. A VM's
+          ~/.claude is a mirror the deploy writes; a clone there is a place the
+          standard can be authored that no check watches. Push what it holds from
+          an author host (bb or bb-laptop), then move its .git aside.
+        success_msg: "{{ claude_home }} is a mirror."
 
     # The failure that started all of this: a project CLAUDE.md imports
     # @~/.claude/house/python.md, and on a host without house/ that import
@@ -516,6 +537,70 @@
           The hooks call these by bare name, so they will silently no-op.
           Check the PATH line in ~/.zprofile, or rebuild from Proxmox template 8003.
         success_msg: "All {{ login_shell_probe.results | length }} tools resolve in a login zsh."
+
+    # `guard.py context` exiting 0 (below) is true of a guard that refuses
+    # nothing. This fires the tdd mode on a scratch repo: with a test written
+    # and never run it must refuse (2), and after a failing assertion it must
+    # allow (0) -- the second half so a guard that refuses everything cannot
+    # pass either. Scratch is a mktemp dir, removed by its own trap.
+    - name: Fire guard.py tdd before and after a red
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          git init -q "$d/repo"; mkdir -p "$d/repo/.claude"
+          printf '[tdd]\nsource = ["src"]\n[off]\nspec = "v"\nreview = "v"\nci = "v"\n' \
+            > "$d/repo/.claude/guard.toml"
+          python3 - "$d" <<'PY'
+          import json, sys
+          d = sys.argv[1]
+          repo = f"{d}/repo"
+          write = {"type": "tool_use", "id": "t1", "name": "Write",
+                   "input": {"file_path": f"{repo}/tests/test_a.py"}}
+          run = {"type": "tool_use", "id": "t2", "name": "Bash",
+                 "input": {"command": "python3 -m pytest tests"}}
+          red = {"type": "tool_result", "tool_use_id": "t2", "is_error": False,
+                 "content": "E       assert 0 == 1\n1 failed in 0.01s"}
+          for name, blocks in {"unrun": [write], "red": [write, run, red]}.items():
+              with open(f"{d}/{name}.jsonl", "w") as fh:
+                  for block in blocks:
+                      fh.write(json.dumps({"message": {"content": [block]}}) + "\n")
+              with open(f"{d}/{name}.json", "w") as fh:
+                  json.dump({"cwd": repo, "transcript_path": f"{d}/{name}.jsonl",
+                             "tool_input": {"file_path": f"{repo}/src/a.py"}}, fh)
+          PY
+          set +e
+          # stderr is kept: a refusal prints its reason there, and a crash its
+          # traceback, which the assert below then shows instead of a guess.
+          python3 {{ claude_home | quote }}/hooks/guard.py tdd < "$d/unrun.json" >/dev/null 2>"$d/unrun.err"
+          unrun=$?
+          python3 {{ claude_home | quote }}/hooks/guard.py tdd < "$d/red.json" >/dev/null 2>"$d/red.err"
+          after=$?
+          echo "$unrun $after"
+          if [ "$unrun" != 2 ]; then cat "$d/unrun.err" >&2; fi
+          if [ "$after" != 0 ]; then cat "$d/red.err" >&2; fi
+        executable: /bin/bash
+      register: tdd_smoke
+      changed_when: false
+      check_mode: false
+
+    - name: Assert guard.py tdd refuses without a red and allows after one
+      vars:
+        rc_unrun: "{{ (tdd_smoke.stdout.split() + ['?', '?'])[0] }}"
+        rc_red: "{{ (tdd_smoke.stdout.split() + ['?', '?'])[1] }}"
+      ansible.builtin.assert:
+        that:
+          - rc_unrun == '2'
+          - rc_red == '0'
+        fail_msg: >-
+          {% if rc_unrun != '2' %}guard.py tdd on {{ inventory_hostname }} did not
+          refuse a source edit whose test was never seen to fail (exit
+          {{ rc_unrun }}): test-after passes here.{% else %}guard.py tdd on
+          {{ inventory_hostname }} refused it after a red too (exit {{ rc_red }}),
+          so it refuses everything and will be switched off.{% endif %}
+          Re-run deploy-claude-standard.yml. Smoke output: {{ tdd_smoke.stdout }}
+          {{ tdd_smoke.stderr | default('') }}
+        success_msg: "guard.py tdd refuses without a red and allows after one."
 
     - name: Assert guard.py runs clean
       ansible.builtin.command:
