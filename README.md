@@ -950,13 +950,16 @@ ansible-playbook verify.yml --limit vm-225       # one host
 `verify.yml` is **assert-only** — it installs nothing and deploys nothing, and reports `changed=0` on
 a healthy fleet. Run it after every deploy.
 
-Two of its checks ask what a host *does*, not what it holds (added 2026-10-23):
+Three of its checks ask what a host *does*, not what it holds (added 2026-10-23):
 - **`~/.claude` is a mirror, not a git clone.** vm-222's became a clone of claude-config on
   2026-10-15, three PRs were committed from it, and every file still matched golden. A clone on a VM
   is an author host nobody declared.
 - **`guard.py tdd` refuses, and allows after a red.** In a scratch repo, a source edit whose test
   was never seen to fail must exit 2, and the same edit after a failing assertion must exit 0.
   `guard.py context` exiting 0 is true of a guard that refuses nothing.
+- **`guard.py standard` refuses on a mirror, and allows on an author host.** Against a scratch
+  `HOME`, a Write into `~/.claude/house/` must exit 2 with no `.git` and 0 with one. The mode is
+  wired through `settings.standard.json`, which must agree with claude-config's `settings.json`.
 
 The weekly run is scheduled:
 

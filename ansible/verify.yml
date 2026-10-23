@@ -602,6 +602,49 @@
           {{ tdd_smoke.stderr | default('') }}
         success_msg: "guard.py tdd refuses without a red and allows after one."
 
+    # The standard mode, fired against a scratch HOME rather than the real one:
+    # a mirror (no .git) must refuse a Write into house/, and an author host
+    # (.git present) must allow it -- the second half so a mode that refuses
+    # everything, on every machine, cannot pass.
+    - name: Fire guard.py standard on a mirror and on an author host
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          mkdir -p "$d/.claude/house"
+          printf '{"cwd": "%s", "tool_name": "Write", "tool_input": {"file_path": "%s/.claude/house/x.md"}}' \
+            "$d" "$d" > "$d/event.json"
+          set +e
+          HOME="$d" python3 {{ claude_home | quote }}/hooks/guard.py standard < "$d/event.json" >/dev/null 2>"$d/mirror.err"
+          mirror=$?
+          mkdir "$d/.claude/.git"
+          HOME="$d" python3 {{ claude_home | quote }}/hooks/guard.py standard < "$d/event.json" >/dev/null 2>"$d/author.err"
+          author=$?
+          echo "$mirror $author"
+          if [ "$mirror" != 2 ]; then cat "$d/mirror.err" >&2; fi
+          if [ "$author" != 0 ]; then cat "$d/author.err" >&2; fi
+        executable: /bin/bash
+      register: standard_smoke
+      changed_when: false
+      check_mode: false
+
+    - name: Assert guard.py standard refuses on a mirror and allows on an author host
+      vars:
+        rc_mirror: "{{ (standard_smoke.stdout.split() + ['?', '?'])[0] }}"
+        rc_author: "{{ (standard_smoke.stdout.split() + ['?', '?'])[1] }}"
+      ansible.builtin.assert:
+        that:
+          - rc_mirror == '2'
+          - rc_author == '0'
+        fail_msg: >-
+          {% if rc_mirror != '2' %}guard.py standard on {{ inventory_hostname }} did
+          not refuse an edit to the standard on a mirror (exit {{ rc_mirror }}).{% else %}guard.py
+          standard on {{ inventory_hostname }} refused an author host's edit too (exit
+          {{ rc_author }}).{% endif %}
+          Re-run deploy-claude-standard.yml. Smoke output: {{ standard_smoke.stdout }}
+          {{ standard_smoke.stderr | default('') }}
+        success_msg: "guard.py standard refuses on a mirror and allows on an author host."
+
     - name: Assert guard.py runs clean
       ansible.builtin.command:
         cmd: python3 {{ claude_home }}/hooks/guard.py context

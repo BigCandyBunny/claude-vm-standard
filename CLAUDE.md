@@ -96,7 +96,7 @@ ansible-playbook verify.yml                            # after every deploy, and
 ansible-playbook verify.yml --tags shell               # the shell standard only
 ansible-playbook update.yml                            # monthly patching
 python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
-ansible/tests/negative-tests.sh                        # 25 tests; breaks a fixture, asserts verify catches it
+ansible/tests/negative-tests.sh                        # 27 tests; breaks a fixture, asserts verify catches it
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
 python3 -m pytest ansible/tests/test_deploy_floor.py   # 5 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms

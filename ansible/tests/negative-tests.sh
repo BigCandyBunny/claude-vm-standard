@@ -346,6 +346,27 @@ run_case "a guard that refuses everything is caught" "refused it after a red"
 # A crash is loud, and must also be diagnosable: its stderr reaches the report.
 stub_guard '"guard crashed: boom"'; build_fixture
 run_case "a crashing guard's own error is in the report" "guard crashed: boom"
+
+# The standard mode, the same two halves: a mirror must refuse an edit to the
+# standard, an author host must not. Only that mode is stubbed, by rewriting the
+# entry point, so the tdd smoke above still passes on the real guard.
+stub_standard() {  # stub_standard <exit code for the standard mode>
+  stub_guard 0
+  cp "$REAL_GOLDEN/hooks/guard.py" "$STUB_GOLDEN/hooks/guard.py"
+  python3 - "$STUB_GOLDEN/hooks/guard.py" "$1" <<'PY'
+import sys
+path, code = sys.argv[1:]
+s = open(path).read()
+entry = "raise SystemExit(main(sys.argv))"
+assert s.count(entry) == 1, "guard.py's entry point moved"
+s = s.replace(entry, f"raise SystemExit({code} if sys.argv[1:2] == ['standard'] else main(sys.argv))")
+open(path, "w").write(s)
+PY
+}
+stub_standard 0; build_fixture
+run_case "a standard mode that never refuses is caught" "did not refuse an edit to the standard"
+stub_standard 2; build_fixture
+run_case "a standard mode that refuses an author host is caught" "refused an author host"
 GOLDEN="$REAL_GOLDEN"
 
 # 17. The baseline: an intact fixture passes verify outright. Without it every
