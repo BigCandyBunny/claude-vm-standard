@@ -68,8 +68,9 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   `<repo>/.claude/settings.json` or `settings.local.json`, which the deploy never touches — with
   one exception that is not ours to change: `autoMode` is read from user settings only, so `.22`'s
   trade-flow block stays in its `~/.claude/settings.json` and is deliberately not pruned.
-  It wires five `guard.py` modes: `tdd` on edits, `spec` / `review` / `interactive` / `ci` on Bash,
-  and `context` on the prompt. **`ci` joined that list on 2026-08-24**, and its absence is worth
+  It wires seven `guard.py` modes: `standard` and `tdd` on edits and on Bash (where `tdd` judges a
+  `.py` a command writes, since 2026-10-23), `spec` / `review` / `interactive` / `ci` on Bash, and
+  `context` on the prompt. **`ci` joined that list on 2026-08-24**, and its absence is worth
   recording: `ci_block` had been implemented since 2026-08-16 and wired by hand on `bb` and `.22`
   only, so on seven hosts the gate a repo declared in its own `guard.toml` had never run once. The
   merge is recursive but not additive **within** a list — each hook event's list is replaced whole — so the
