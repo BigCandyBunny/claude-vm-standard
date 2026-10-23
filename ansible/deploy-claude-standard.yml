@@ -10,6 +10,27 @@
 # Deploy:   cd ansible && ansible-playbook deploy-claude-standard.yml
 # Dry run:  add --check --diff        One host:  add --limit vm-225
 # Requires the ansible.posix collection (synchronize).
+
+# Ansible counts "no hosts matched" as success: a missing Proxmox credential, or
+# a python3 that parses the inventory script as INI, gives a clean recap and
+# deploys nothing. The same floor as monthly-update.sh. `groups` ignores
+# --limit, and a --limit that matches nothing is already an Ansible error.
+- name: Refuse a fleet the inventory did not resolve
+  hosts: localhost
+  gather_facts: false
+  vars:
+    fleet_min_hosts: "{{ lookup('env', 'FLEET_MIN_HOSTS') | default('5', true) | int }}"
+    fleet_resolved: "{{ groups.get('claude_vms', []) | length }}"
+  tasks:
+    - name: Assert claude_vms resolved at least FLEET_MIN_HOSTS hosts
+      ansible.builtin.assert:
+        that: fleet_resolved | int >= fleet_min_hosts | int
+        fail_msg: >-
+          The inventory resolved {{ fleet_resolved }} host(s) in claude_vms, expected
+          >= {{ fleet_min_hosts }}. Nothing was deployed. Check the Proxmox credential
+          and which python3 runs inventory/proxmox_tag.py.
+        quiet: true
+
 - name: Deploy standard Claude Code config + house modules + hooks to VMs
   hosts: claude_vms
   gather_facts: true

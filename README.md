@@ -199,7 +199,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 300 checks in all:
+playbook, then the suites that need no fleet — 305 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -207,6 +207,7 @@ playbook, then the suites that need no fleet — 300 checks in all:
 | `test_insights_summary.py` | the At-a-Glance extractor |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
+| `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |

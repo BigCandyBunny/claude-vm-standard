@@ -75,7 +75,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 300 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 305 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -99,6 +99,7 @@ python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
 ansible/tests/negative-tests.sh                        # 25 tests; breaks a fixture, asserts verify catches it
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
+python3 -m pytest ansible/tests/test_deploy_floor.py   # 5 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
@@ -132,7 +133,7 @@ mtime and rsync would otherwise report a change over nothing.
   bb cannot be asleep. Override deliberately with `-e allow_stale_source=true`.
 - **Inventory depends on the Proxmox API.** No credential (`$PROXMOX_VE_API_TOKEN` or
   `~/.config/pve-token`) means an **empty** fleet, and Ansible counts "no hosts matched" as success.
-  That is why `monthly-update.sh` refuses to run below 5 hosts.
+  That is why `monthly-update.sh` and the deploy's first play refuse to run below 5 hosts.
 - **`update.yml` reports, it does not fail.** A broken host is recorded, not failed — with
   `serial: 1` a failed host is 100% of its batch and ends the play, which once left five hosts
   silently unpatched. `dvlp` reboots automatically; `prod` (2xx/3xx) is reported, never rebooted.
