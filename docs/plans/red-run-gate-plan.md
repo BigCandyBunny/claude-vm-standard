@@ -256,6 +256,33 @@ gate before every push, so #28 was pushed by hand. Pushes for that repo belong o
 Still open from item 7: Bash writes into a `[tdd] source` path, and `BashOutput`/`Monitor` results
 not paired with their run. The transcript shape of the second is not yet captured.
 
+## Outcome — item 7 closed, 2026-10-23 night
+
+Both remaining gaps closed in claude-config #27 (`6aab0e9`) and wired on the VMs by #74 (`1c61e8a`).
+
+- **Bash writes.** `tdd` fires on Bash too. A command that writes a guarded `.py` gets a Write's
+  verdict: redirections and heredocs, `tee`, `sed`/`perl -i` (`sed -i ''` included), and the
+  destination of `cp`/`mv`/`install`/`ln` (`-t DIR` included). A `.py` written under `tests/`
+  resets the red.
+- **Background runs.** The shape was captured from bb's transcripts: a backgrounded run reports only
+  `Output is being written to: <path>`. A later Read of that path, or a Bash command naming it, is
+  the run's output. A test edit clears earlier background runs.
+- `tests/guard-red-run-tests.sh` 81/81; 20 mutants killed, one equivalent and its code removed.
+- Adversary: NO-GO with four findings (an unbalanced quote crashed `red_state`, a stale background
+  output released a red, `sed -i ''` was invisible, `grep '>'`/`perl -M`/`mv -t` were refused),
+  then two deltas NO-GO on an unexpanded `$S` (in the target, then through `cd`), then GO.
+- #74 failed `negative-tests.sh`'s agreement check (26/27) before the edit, 27/27 after;
+  `make check` rc=0.
+
+Deploy of `1c61e8a` carrying `6aab0e9`:
+
+- preflight: 21/21 PASS, 9 hosts;
+- deploy: rc=0, failed=0, changed=3 per VM; second deploy: changed=0 on all 9;
+- verify: rc=0, changed=0, failed=0 on all 9;
+- live on vm-225: `settings.json` names `guard.py tdd` twice; `echo x > src/a.py` in a scratch repo
+  with an empty transcript exits 2;
+- .16 fast-forwarded to `6aab0e9`, clean.
+
 ## Assumptions not verified by a command
 
 - **A1** The other 8 VMs' `~/.claude` are mirrors (no `.git`). Phase 3's assert checks it on the
@@ -268,10 +295,10 @@ not paired with their run. The transcript shape of the second is not yet capture
 
 ## Known gaps left open
 
-- Source written by `sed -i`, a heredoc or a script bypasses the `Write|Edit` hook, and a test edited
-  that way does not reset the red. Next slice: refuse Bash writes into a `[tdd] source` path.
+- Bash writes `tdd` still does not see (claude-config #27): from inside a program (`python -c`,
+  `awk`, `find -exec`, `sort -o`), unspaced operators (`x>src/a.py`), and `Monitor` output.
 - Omission, not deception: a forged summary from a command that runs a test path still passes.
-- From the adversary review: `BashOutput`/`Monitor` results are not paired; a fixture edit under
+- From the adversary review: a fixture edit under
   `tests/` resets the red; a red in repo A releases repo B; `grep … tests/x.sh` counts as a run.
   UNVERIFIED: truncated output, a subagent's `transcript_path`. (`python -m unittest` output is read
   since claude-config #26.)
