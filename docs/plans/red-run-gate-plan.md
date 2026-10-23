@@ -221,6 +221,41 @@ Done today and verified, for reference: vbt CI is uniform (SSH key on equity-bon
 modern-statarb, yolo; #27 and #15 green, then merged; worktrees removed). trade-flow on .22 is at
 `f55e4fd` content via #213.
 
+## Outcome — open actions, 2026-10-23 evening
+
+| # | Outcome | Evidence |
+| --- | --- | --- |
+| 1 | Token revoked | Leif's report |
+| 2 | `VBT_TOKEN` deleted | `gh secret list`: only `VBT_SSH_KEY` on modern-statarb and yolo |
+| 3 | #17 **merged**, not closed | 002 became a second `active` sprint beside 013; modern-statarb #28 set 002 to `draft` |
+| 4 | Open, Leif's | .22's `014-illustrative-day` tracks origin at `2a082e2`; 014 work uncommitted |
+| 5 | Done | claude-config #25; claude-vm-standard #72 wires it on the VMs |
+| 6 | Done | claude-config #24 |
+| 7 | 3 of 5 | unittest reds and `ssh -G/-V/-Q` (claude-config #26); deploy host floor (#70) |
+| 8 | Done | #71 |
+
+Item 5. The adversary review took three rounds. Round 1 found an option's value read as the
+target (`git init -b main`) and a `cd` hidden behind `;`, a newline or an unspaced `&&`. Round 2
+found a quoted multi-line commit message split into commands. Round 3 gave GO with two minors, a
+subshell `cd` and a trailing comment, both fixed. `tests/guard-standard-tests.sh` passes 55/55, and
+17 of 17 mutants were killed.
+
+Deploy of `febd652` (claude-vm-standard) carrying `abb9a69` (claude-config):
+
+- preflight: 21/21 PASS, 9 hosts;
+- deploy: rc=0, failed=0, changed=3 per VM; the floor play ran on localhost;
+- second deploy: changed=0 on all 9;
+- verify: rc=0, changed=0, failed=0 on all 9, including the new standard smoke;
+- live on vm-225: a Write to `~/.claude/house/x.md` exits 2;
+- .16 fast-forwarded 3 commits to `abb9a69`.
+
+Found on the way: modern-statarb cannot be pushed from bb. Its `make check` fails 25 tests with
+`np.longdouble is not the 80-bit extended type`, because bb is Apple silicon. The `ci` guard runs that
+gate before every push, so #28 was pushed by hand. Pushes for that repo belong on .22.
+
+Still open from item 7: Bash writes into a `[tdd] source` path, and `BashOutput`/`Monitor` results
+not paired with their run. The transcript shape of the second is not yet captured.
+
 ## Assumptions not verified by a command
 
 - **A1** The other 8 VMs' `~/.claude` are mirrors (no `.git`). Phase 3's assert checks it on the
@@ -236,8 +271,11 @@ modern-statarb, yolo; #27 and #15 green, then merged; worktrees removed). trade-
 - Source written by `sed -i`, a heredoc or a script bypasses the `Write|Edit` hook, and a test edited
   that way does not reset the red. Next slice: refuse Bash writes into a `[tdd] source` path.
 - Omission, not deception: a forged summary from a command that runs a test path still passes.
-- From the adversary review: `python -m unittest` output is not read; `BashOutput`/`Monitor` results
-  are not paired; a fixture edit under `tests/` resets the red; a red in repo A releases repo B;
-  `grep … tests/x.sh` counts as a run. UNVERIFIED: truncated output, a subagent's `transcript_path`.
-- `guard.py interactive` refuses `ssh -G <host>`, which only prints config (seen 2026-10-23 on bb's
-  stale guard; recheck after phase 5).
+- From the adversary review: `BashOutput`/`Monitor` results are not paired; a fixture edit under
+  `tests/` resets the red; a red in repo A releases repo B; `grep … tests/x.sh` counts as a run.
+  UNVERIFIED: truncated output, a subagent's `transcript_path`. (`python -m unittest` output is read
+  since claude-config #26.)
+- `standard` does not see a Bash write into the standard's paths, a `pushd`, or a `mv` into
+  `~/.claude`. verify's "is a mirror" assert is the backstop.
+- Closed: `guard.py interactive` refused `ssh -G <host>`; claude-config #26 lets `-G`, `-V` and `-Q`
+  through.
