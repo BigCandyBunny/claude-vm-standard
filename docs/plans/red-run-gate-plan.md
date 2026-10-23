@@ -162,6 +162,65 @@ The deploy does not reach them; the pull does.
 4. `launchctl kickstart -k gui/$(id -u)/no.justresults.estate-watchdog`, and read its report.
 Rollback: `git -C ~/.claude reset --hard 1928c49` (today's HEAD on both).
 
+## Outcome — phases 4 and 5, 2026-10-23
+
+- **Phase 4**: #69 merged (`fb3545b`), golden at `703af76`, preflight 21/21 PASS. No VM's `~/.claude`
+  has a `.git` (`ansible claude_vms -m stat`), and the fleet check run showed no deletion anywhere.
+  vm-420 canary: deploy `changed=4`, verify `ok=67 failed=0`. Fleet: deploy `failed=0` on all 9 (7 at
+  `changed=4`); verify `failed=0` on all 9; second deploy `changed=0` on all 9. Both new checks
+  passed on all 9 hosts (`verify.yml -v`, host paired with message). `make check-all` rc=0.
+- **Phase 5**: bb and .16 were clean, 10 behind, and their `settings.json` was identical to origin at
+  HEAD and live, so the pull did not touch it. `git pull --ff-only` on both is now at `703af76`, no
+  `vbt-*` skills, `guard.py` sha1 `4770afde3799` = golden. Watchdog kickstarted: *all clear*,
+  `standard current on bb-laptop` / `on localhost`: `703af76, current`.
+- Cleanup (squash-merge rule): `feat/mirror-invariants` and `feat/red-run-gate` deleted after an empty
+  diff against their base; the claude-config worktree is removed.
+
+## Open actions — recorded 2026-10-23, end of session
+
+Status 2026-10-23, later: Leif reports 1 and 2 done. `gh secret list` shows only `VBT_SSH_KEY` on
+modern-statarb and yolo. PR #17 still reads `OPEN`. Items 5-7 are approved.
+
+Leif's (secrets and GitHub settings, all in his own terminal or the browser):
+1. **Revoke the exposed token.** A classic PAT starting `ghp_0pxc` was stored as a secret *name* on
+   equity-bond-flow, which makes it readable by anyone who can list secrets. The secret is deleted;
+   whether the token was revoked at https://github.com/settings/tokens is **UNVERIFIED**.
+2. **Delete the retired `VBT_TOKEN` secrets.** Nothing reads them since #27 and #15:
+   `gh secret delete VBT_TOKEN -R BigCandyBunny/modern-statarb` and the same for `yolo`.
+3. **Close modern-statarb PR #17** (sprint 002 active, 004 draft). Merging it would make 002 a
+   second active sprint beside 013, and `active_spec` picks the first in sort order. The branch
+   stays on GitHub for the rebuild.
+   `gh pr close 17 -R BigCandyBunny/modern-statarb -c "Superseded: sprints 005-013 landed since; 013 is active. The 002/004 texts stay on this branch for the modern-statarb rebuild."`
+4. On vm-222, his own work: rebuild modern-statarb, and move the other vbt repos' skills into
+   project scope (`modern-statarb/.claude/skills/vbt-*` is untracked there now). trade-flow:
+   decide on `feat/041-external-seam` (tip `2e8e084`, on main and reverted). Today's WIP is on the
+   local branch `archive/2026-10-23-external-seam` (`ba95ff9`).
+
+Next work, for approval:
+5. **`standard` mode in `guard.py`** (claude-config). Deny `Write`/`Edit` into
+   `~/.claude/{CLAUDE.md,house,hooks,skills,commands}`, and Bash `git init`/`git clone` into
+   `~/.claude`, on any host whose `~/.claude` has no `.git` (a mirror). No host list is needed.
+   `projects/*/memory`, `settings.json`, `agents/` and `skills/synced/` stay writable. Known gap:
+   Bash writes by `sed` or a heredoc; verify's clone check stays as the backstop. Build test-first,
+   adversary review, then deploy through phases 1-5 above.
+6. **Correct `house/ci.md`** (claude-config). "The key can only read a repository" is false. The
+   CI key `vbt CI (4 repos)` (id 167431116) is an *authentication* key on BigCandyBunny, so it can
+   push to every repo that account reaches. It serves 3 repos, not 4 (`equity-bond-flow-effects` is
+   a checkout of `equity-bond-flow`). The narrower option is a machine account with read access to
+   vectorbt.pro only, if the vendor grants it.
+7. Guard and deploy gaps found today, each recorded above with its evidence:
+   - source written by Bash bypasses the tdd edit hook;
+   - `unittest` output is not read as a red;
+   - `BashOutput`/`Monitor` results are not paired with their test run;
+   - `guard.py interactive` refuses `ssh -G`;
+   - the deploy has no host-count floor: a failed inventory gives `no hosts matched`, rc=0.
+8. This file's phase 4/5 outcome and this section are **uncommitted on `main`** in
+   claude-vm-standard. Branch and commit them before anything else touches the repo.
+
+Done today and verified, for reference: vbt CI is uniform (SSH key on equity-bond-flow,
+modern-statarb, yolo; #27 and #15 green, then merged; worktrees removed). trade-flow on .22 is at
+`f55e4fd` content via #213.
+
 ## Assumptions not verified by a command
 
 - **A1** The other 8 VMs' `~/.claude` are mirrors (no `.git`). Phase 3's assert checks it on the
