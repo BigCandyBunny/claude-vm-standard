@@ -54,7 +54,7 @@ ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM; its env pins every model alias
 ansible/files/merge_settings.py      # that merge, and the prune of what the standard retired; runs on bb
 ansible/files/zshrc.standard         # the shell standard, captured from .31 before it died
-ansible/files/starship.standard.toml # the prompt config: .22's two-line layout, 2026-10-21
+ansible/files/starship.standard.toml # the prompt config: .22's layout, 2026-10-21 and -25
 ansible/files/micro-settings.standard.json
 ansible/files/nvim-standard/         # the MacMini's ~/.config/nvim, lock included; LazyVim's pin
 ansible/files/lazy_lock.py           # restore LazyVim to its lock and prove every commit; runs on the VMs

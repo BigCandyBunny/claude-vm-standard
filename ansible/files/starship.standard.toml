@@ -1,8 +1,13 @@
 # ~/.config/starship.toml
+
+# Get editor completions based on config schema
+#"$schema" = 'https://starship.rs/config-schema.json'
+
 # Two lines: the command starts at column 0, so a long one has the full width.
 
 add_newline = true
-command_timeout = 1000
+scan_timeout = 10
+command_timeout = 500
 
 # Define a clean, explicit module layout order
 format = """
@@ -14,6 +19,13 @@ $git_branch\
 $git_status\
 $line_break\
 $character"""
+
+[username]
+style_user = "bold blue"
+style_root = "bold red"
+format = "[$user]($style) "
+disabled = false
+show_always = true
 
 [hostname]
 ssh_only = false
@@ -30,3 +42,12 @@ disabled = true
 [character]
 success_symbol = "[❯](bold green) "
 error_symbol = "[✗](bold red) "
+
+[git_branch]
+symbol = " "
+style = "bold magenta"
+format = "on $symbol$branch "
+
+[git_status]
+style = "bold red"
+format = "(\\[$all_status$ahead_behind\\] )"
