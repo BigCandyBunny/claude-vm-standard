@@ -100,6 +100,7 @@ ansible/tests/negative-tests.sh                        # 27 tests; breaks a fixt
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
 python3 -m pytest ansible/tests/test_deploy_floor.py   # 5 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms
+python3 -m pytest ansible/tests/test_deploy_mcp.py     # 5 tests; the user-scope MCP servers: deploy and verify agree
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub

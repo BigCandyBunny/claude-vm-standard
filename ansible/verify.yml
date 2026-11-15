@@ -36,6 +36,10 @@
     # deploy prunes the same two (settings_prune_keys);
     # tests/test_merge_settings.py fails if the lists disagree.
     model_override_env: [CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_MODEL]
+    # The user-scope MCP servers the deploy registers (its mcp_servers);
+    # tests/test_deploy_mcp.py fails if the lists disagree.
+    mcp_servers:
+      - {name: context7, url: "https://mcp.context7.com/mcp"}
     # Every model variable a login file could export, cleared from the inherited
     # environment before the login shell is asked what it sets.
     login_model_vars:
@@ -537,6 +541,38 @@
           The hooks call these by bare name, so they will silently no-op.
           Check the PATH line in ~/.zprofile, or rebuild from Proxmox template 8003.
         success_msg: "All {{ login_shell_probe.results | length }} tools resolve in a login zsh."
+
+    # ── The user-scope MCP servers ───────────────────────────────────────────
+    # Registration and URL, deliberately not "Connected": connection depends on
+    # the server's operator, and an outage there is not drift on this estate.
+    # docs/plans/context7-mcp-rollout-plan.md, Decisions.
+    - name: Read each standard MCP server back
+      ansible.builtin.command:
+        cmd: zsh -lc "claude mcp get {{ item.name }}"
+      loop: "{{ mcp_servers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: mcp_readback
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      timeout: 60
+
+    - name: Assert every standard MCP server is registered at user scope with its URL
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - "'User config' in item.stdout"
+          - "('URL: ' ~ item.item.url) in (item.stdout_lines | map('trim') | list)"
+        fail_msg: >-
+          MCP server {{ item.item.name }} on {{ inventory_hostname }} is not registered at
+          user scope with {{ item.item.url }} (rc={{ item.rc }}). Re-run
+          deploy-claude-standard.yml --limit {{ inventory_hostname }}; a wrong URL needs
+          `claude mcp remove {{ item.item.name }} -s user` there first.
+        success_msg: "{{ item.item.name }} registered at user scope."
+      loop: "{{ mcp_readback.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
 
     # `guard.py context` exiting 0 (below) is true of a guard that refuses
     # nothing. This fires the tdd mode on a scratch repo: with a test written

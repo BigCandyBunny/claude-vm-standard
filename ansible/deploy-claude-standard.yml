@@ -91,6 +91,14 @@
       - env.CLAUDE_CODE_SUBAGENT_MODEL
       - env.ANTHROPIC_MODEL
     settings_prune_hooks: [herdr-agent-state.sh]
+    # User-scope MCP servers. They live in ~/.claude.json, per-machine state
+    # Claude Code rewrites itself, so they are registered through the CLI rather
+    # than shipped as a file. Read-only servers only: an mcp__* tool call never
+    # reaches guard.py, whose matchers are Write|Edit|MultiEdit|NotebookEdit and
+    # Bash. verify.yml declares the same list; tests/test_deploy_mcp.py fails if
+    # the two disagree.
+    mcp_servers:
+      - {name: context7, url: "https://mcp.context7.com/mcp"}
 
   pre_tasks:
     - name: Stat the golden checkout on the control node
@@ -534,9 +542,39 @@
       changed_when: "'nstall' in (plugin_install.stdout | default('')) and plugin_install.rc == 0"
       failed_when: plugin_install.rc != 0
 
+    # ── The user-scope MCP servers (mcp_servers) ────────────────────────────
+    # `claude mcp get` exits 1 when the server is absent, 0 when present
+    # (measured 2026-11-15). It also health-checks the server, hence the timeout.
+    # A server registered with the wrong URL still exits 0 and is not re-added;
+    # verify.yml asserts the URL, so that case fails there.
+    - name: Ask which standard MCP servers are registered
+      ansible.builtin.command: "{{ tools.claude }} mcp get {{ item.name }}"
+      loop: "{{ mcp_servers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: mcp_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      timeout: 60
+      when: tools.claude | length > 0
+
+    - name: Register the standard MCP servers that are absent
+      ansible.builtin.command: "{{ tools.claude }} mcp add --scope user --transport http {{ item.item.name }} {{ item.item.url }}"
+      loop: "{{ mcp_probe.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when:
+        - item is not skipped
+        - item.rc != 0
+        - not ansible_check_mode
+      register: mcp_add
+      changed_when: mcp_add.rc == 0
+      failed_when: mcp_add.rc != 0
+
     - name: Warn when the claude CLI could not be found
       ansible.builtin.debug:
         msg: >-
           claude CLI not found on {{ inventory_hostname }}; skipped the pyright-lsp plugin
-          install. Install Claude Code, then re-run.
+          install and the MCP registrations. Install Claude Code, then re-run.
       when: plugin_list is skipped

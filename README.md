@@ -83,6 +83,11 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   whatever shell Claude Code spawns. **`.zshrc` is not in that list** — `provision-shell.yml`
   owns that file whole, and zsh reads it only when *interactive*, so `zsh -lc` (what the hooks
   and `verify.yml` use) never sourced the line anyway.
+- The user-scope MCP servers in `mcp_servers` — today only Context7, the hosted endpoint
+  `https://mcp.context7.com/mcp` (read-only, no key). They live in `~/.claude.json`, which Claude
+  Code rewrites itself, so the play registers them with `claude mcp add` when `claude mcp get`
+  says they are absent, rather than shipping a file. Read-only servers only: an `mcp__*` call never
+  reaches `guard.py`. `verify.yml` asserts each is registered with its URL, not that it connects.
 
 `ruff` and `pyright` are **no longer installed here** — they are prerequisites, asserted like the
 others. Proxmox template 8003 bakes them; see "Prerequisites" below. That rule covers the Claude
@@ -209,6 +214,7 @@ playbook, then the suites that need no fleet — 305 checks in all:
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
+| `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, verify asserts the URL |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
