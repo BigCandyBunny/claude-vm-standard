@@ -91,7 +91,10 @@ The only file the deploy changes on a VM is `~/.claude.json`, through the CLI.
 | 3 | vm-420: add `changed`; second deploy changed=0; `verify.yml --limit vm-420` ok=71 failed=0; `claude mcp get context7` → `✔ Connected`. |
 | 4 | Fleet: changed=1 on the 7 remaining hosts, changed=2 on vm-222 (the second change not identified, not the MCP add; rerun changed=0), failed=0 everywhere. Second deploy changed=0 on 9; `verify.yml` failed=0 on 9. |
 | 5 | `make check-all` rc=0; `~/.vm-verify-status` = `OK 2026-11-15 14:14 · 9 hosts, 0 failed`. |
-| 6 | **Not done.** The `bb-laptop` ssh alias resolves to 100.64.0.16, which `tailscale status` names **omarchy** (Linux, 192.0.2.120); 192.0.2.16 did not answer. Context7 was registered on omarchy instead. bb-laptop itself was offline. |
+| 6 | Done. bb-laptop was on Wi-Fi (192.0.2.120), so 192.0.2.16 (its wired address) did not answer and `~/.ssh/config` fell back to its tailnet address 100.64.0.16. Run with `~/.local/bin/claude` directly — its login shell is bash, so the plan's `zsh -lc` fails there. Claude Code 2.1.292; `claude mcp get context7` → `✔ Connected`. |
 
-Finding: since the alias points at omarchy, every `golden_author_hosts` check of `bb-laptop`
-(preflight, the deploy, the watchdog) has been checking omarchy. Open.
+Correction (2026-11-16): this section first recorded phase 6 as not done and the `bb-laptop` alias
+as pointing at another machine, "omarchy". Wrong: omarchy is bb-laptop's hostname. Its tailnet
+ED25519 key, `SHA256:qZLW3hYJ…LiE`, is the key `known_hosts` holds for 192.0.2.16, and the
+fallback's `HostKeyAlias 192.0.2.16` would have refused anything else. The `golden_author_hosts`
+checks of bb-laptop have been checking the right machine.
