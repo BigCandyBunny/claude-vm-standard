@@ -26,6 +26,8 @@ set -uo pipefail
 # Four of the five cases fail on purpose; without this every run would spray
 # failure banners across the desktop.
 export INSIGHTS_NO_NOTIFY=1
+# The floor's default (5) is what case 6 measures against, not a caller's export.
+unset FLEET_MIN_HOSTS
 
 cd "$(dirname "$0")/.." || exit 1
 SRC="scripts/insights-report.sh"
@@ -38,15 +40,73 @@ trap cleanup EXIT
 
 [ -f "$SRC" ] || { echo "FAIL  $SRC not found"; exit 1; }
 
+# The fleet pull, stubbed for every variant: five fake hosts, each a local
+# fixture tree, and the REAL rsync run against it -- so the filters themselves
+# are exercised, not just their spelling. The stub records its arguments, drops
+# the ssh `-e`, and rewrites leif@<host>:.claude/projects/ to the fixture. No
+# case touches the network or the real ~/.claude/projects. A case that wants a
+# failing host, or an empty fleet, overrides RSYNC.
+REAL_RSYNC=/opt/homebrew/bin/rsync
+[ -x "$REAL_RSYNC" ] || { echo "FAIL  $REAL_RSYNC not found"; exit 1; }
+FIXTURE="$WORK/fleet"
+EMPTY_FIXTURE="$WORK/fleet-empty"
+for n in 1 2 3 4 5; do
+  p="$FIXTURE/10.0.0.$n/-home-leif-proj$n"
+  mkdir -p "$p/sess-$n/subagents" "$p/memory" "$EMPTY_FIXTURE/10.0.0.$n/-home-leif-proj$n/memory"
+  printf '{}\n' >"$p/sess-$n.jsonl"
+  printf '{}\n' >"$p/sess-$n/subagents/agent-$n.jsonl"
+  printf 'note\n' >"$p/memory/m.md"
+  printf 'note\n' >"$EMPTY_FIXTURE/10.0.0.$n/-home-leif-proj$n/memory/m.md"
+  printf '{}\n' >"$FIXTURE/10.0.0.$n/stray.jsonl"
+done
+
+# make_stub <path> <fixture root>
+make_stub() {
+  cat >"$1" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >>"$WORK/rsync-ok.args"
+out=(); skip=
+for a in "\$@"; do
+  if [ -n "\$skip" ]; then skip=; continue; fi
+  case "\$a" in
+    -e) skip=1; continue ;;
+    leif@*:.claude/projects/) h=\${a#leif@}; a="$2/\${h%%:*}/" ;;
+  esac
+  out+=("\$a")
+done
+exec $REAL_RSYNC "\${out[@]}"
+EOF
+  chmod +x "$1"
+}
+STUB_OK="$WORK/rsync-ok"
+make_stub "$STUB_OK" "$FIXTURE"
+STUB_EMPTY="$WORK/rsync-empty"
+make_stub "$STUB_EMPTY" "$EMPTY_FIXTURE"
+STUB_ONE_DOWN="$WORK/rsync-one-down"
+printf '#!/bin/sh\ncase "$*" in *@10.0.0.3:*) echo "ssh: connect to host 10.0.0.3: timed out" >&2; exit 255;; esac\nexec "%s" "$@"\n' "$STUB_OK" >"$STUB_ONE_DOWN"
+chmod +x "$STUB_ONE_DOWN"
+FIVE_HOSTS="10.0.0.1 10.0.0.2 10.0.0.3 10.0.0.4 10.0.0.5"
+
 # variant <name> <sed-expr...> ; emits a patched runner pointed at a temp report dir
 variant() {
   local name="$1"; shift
   local dir="$WORK/$name"
-  mkdir -p "$dir/reports"
+  mkdir -p "$dir/reports" "$dir/projects"
   local out="$dir/runner.sh"
   cp "$SRC" "$out"
-  # Every variant gets an isolated report dir so the real one is never touched.
+  # Every variant gets an isolated report dir so the real one is never touched,
+  # and the stubbed fleet pull above.
   sed -i '' "s|^REPORT_DIR=.*|REPORT_DIR=\"$dir/reports\"|" "$out"
+  sed -i '' "s|^PROJECTS_DIR=.*|PROJECTS_DIR=\"$dir/projects\"|" "$out"
+  sed -i '' "s|^FLEET_HOSTS=.*|FLEET_HOSTS=\"$FIVE_HOSTS\"|" "$out"
+  sed -i '' "s|^RSYNC=.*|RSYNC=\"$STUB_OK\"|" "$out"
+  # sed exits 0 having matched nothing. A missed substitution here would pull
+  # the real fleet into the real ~/.claude/projects -- refuse to run instead.
+  local want
+  for want in "REPORT_DIR=\"$dir/reports\"" "PROJECTS_DIR=\"$dir/projects\"" \
+              "FLEET_HOSTS=\"$FIVE_HOSTS\"" "RSYNC=\"$STUB_OK\""; do
+    grep -qxF "$want" "$out" || { echo "ABORT  variant $name: '$want' not substituted" >&2; exit 2; }
+  done
   local expr
   for expr in "$@"; do sed -i '' "$expr" "$out"; done
   chmod +x "$out"
@@ -112,7 +172,104 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# 6. The inventory resolves too few hosts — no PVE token under launchd, a broken
+#    inventory script. An empty fleet pulls nothing and succeeds; the report
+#    would quietly go back to covering bb alone. Refuse before claude runs.
+r=$(variant thin-fleet 's|^FLEET_HOSTS=.*|FLEET_HOSTS="10.0.0.1 10.0.0.2"|' \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+run_case "an inventory below the floor is caught" "inventory resolved only 2 host(s)" "$r"
+if ls "$(dirname "$r")/reports"/report-*.html >/dev/null 2>&1; then
+  printf 'FAIL  %s\n      a report was generated from a fleet below the floor\n' "the thin fleet stops before claude"
+  FAIL=$((FAIL + 1))
+else
+  printf 'PASS  %s\n' "the thin fleet stops before claude"
+  PASS=$((PASS + 1))
+fi
 
+# 7. One host unreachable. The report is still worth having, so it is
+#    generated, but the run must FAIL and name the host — a report that
+#    silently covers eight of nine VMs reads exactly like one that covers nine.
+r=$(variant one-down "s|^RSYNC=.*|RSYNC=\"$STUB_ONE_DOWN\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+run_case "an unreachable host fails the run and is named" "fleet pull incomplete: 10.0.0.3" "$r"
+if ls "$(dirname "$r")/reports"/report-*.html >/dev/null 2>&1; then
+  printf 'PASS  %s\n' "the report is still generated when one host is down"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      no report was generated\n' "the report is still generated when one host is down"
+  FAIL=$((FAIL + 1))
+fi
+
+# 8. What the pull asks for: every host, transcripts only, non-interactively.
+#    An rsync without the filters would copy subagent trees and memory too; one
+#    without BatchMode hangs launchd on a password prompt.
+rm -f "$WORK/rsync-ok.args"
+r=$(variant pull-args \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+"$r" >/dev/null 2>&1
+args="$WORK/rsync-ok.args"
+missing=""
+for want in "--include=/*/*.jsonl" "--exclude=*" "BatchMode=yes" \
+            "leif@10.0.0.1:.claude/projects/" "leif@10.0.0.5:.claude/projects/"; do
+  grep -qxF -- "$want" "$args" 2>/dev/null || grep -qF -- "$want" "$args" 2>/dev/null || missing="$missing $want"
+done
+if [ -z "$missing" ]; then
+  printf 'PASS  %s\n' "the pull asks every host for transcripts only, in batch mode"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      missing from the rsync arguments:%s\n' "the pull asks every host for transcripts only, in batch mode" "$missing"
+  FAIL=$((FAIL + 1))
+fi
+
+# 9. What the pull actually COPIES, through the real rsync: each project's
+#    top-level transcripts, and nothing else -- not subagent trees, not memory,
+#    not a stray file at the root. Dropping `--include=*/` or putting
+#    `--exclude=*` first both copy nothing at rc=0; this case goes red on either.
+got="$(dirname "$r")/projects"
+bad=""
+for n in 1 2 3 4 5; do
+  [ -f "$got/-home-leif-proj$n/sess-$n.jsonl" ] || bad="$bad missing:proj$n/sess-$n.jsonl"
+done
+extra=$(cd "$got" 2>/dev/null && find . -type f ! -path './-home-leif-proj*/sess-*.jsonl' | tr '\n' ' ')
+[ -z "$extra" ] || bad="$bad unexpected:$extra"
+if [ -z "$bad" ]; then
+  printf 'PASS  %s\n' "the pull copies top-level transcripts and nothing else"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n     %s\n' "the pull copies top-level transcripts and nothing else" "$bad"
+  FAIL=$((FAIL + 1))
+fi
+
+# 10. Every host answers and none sends a transcript -- a filter regression,
+#     or a Claude Code layout change. rsync exits 0 for all of them; without a
+#     count the report silently shrinks back to bb alone. Refuse before claude.
+r=$(variant empty-fleet "s|^RSYNC=.*|RSYNC=\"$STUB_EMPTY\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+run_case "a fleet that sends no transcripts is caught" "pulled 0 transcripts from 5 host(s)" "$r"
+
+# 11. The per-host count is logged, so a host that went quiet is visible.
+r=$(variant counts \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+out=$("$r" 2>&1)
+if grep -qF "pulled 1 transcript(s) from 10.0.0.4" <<<"$out"; then
+  printf 'PASS  %s\n' "each host's transcript count is logged"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      got: %s\n' "each host's transcript count is logged" "$(grep -m3 -E 'pulled|FAILED' <<<"$out" | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+
+# 12. The same count on a rerun, when every transcript is already on bb. A count
+#     of what was TRANSFERRED falls to 0 here and would fail every run in which
+#     no VM had a new session; the count must be of what MATCHED.
+out=$("$r" 2>&1)
+if grep -qF "pulled 1 transcript(s) from 10.0.0.4" <<<"$out"; then
+  printf 'PASS  %s\n' "the count is the same on an up-to-date rerun"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      got: %s\n' "the count is the same on an up-to-date rerun" "$(grep -m3 -E 'pulled|FAILED' <<<"$out" | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

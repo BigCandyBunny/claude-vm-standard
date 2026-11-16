@@ -564,6 +564,19 @@ vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negati
 it with 5 cases — missing binary, rc=0 with no report, an empty report, a missing report directory,
 and a positive control proving the runner still accepts a real one.
 
+**It covers the fleet, not just bb.** `/insights` reads only the local `~/.claude/projects`, so
+before it runs the wrapper pulls every `claude_vms` host's `~/.claude/projects/*/*.jsonl` into
+bb's, with GNU rsync in batch mode. Host project dirs are named after their own paths and sessions
+by UUID, so nothing collides with bb's; `*.jsonl` is git-ignored in `~/.claude`, so none of it
+reaches `claude-config`. An inventory below `FLEET_MIN_HOSTS` fails the run **before** claude, and
+so does a fleet that answers but sends **zero transcripts** — rsync exits 0 when its filters match
+nothing, so each host's count is read from `--stats` (`reg:`, what matched, stable on a rerun) and
+logged. An unreachable host is logged, the report is still generated, and the run then **fails
+naming the host**. Nine more cases in the same suite cover this, running the real rsync against a
+fixture fleet, so reordering or dropping a filter, or counting transfers instead of matches, turns
+them red. First live run, 2026-11-16 under
+`env -i`: 9/9 hosts, 70 transcripts (33 from vm-222), 283 MB, 9 s.
+
 ### The Hermes digest — 08:00 on the 1st and 15th
 
 After a successful run, `insights-report.sh` extracts the At-a-Glance section with
