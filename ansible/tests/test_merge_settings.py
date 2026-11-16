@@ -232,6 +232,35 @@ def test_verify_forbids_exactly_the_env_overrides_the_deploy_prunes() -> None:
     assert pruned_env == sorted(verify["model_override_env"]) == sorted(ENV_OVERRIDES)
 
 
+def test_the_standard_wires_sshself_on_bash_and_stop_on_turn_end() -> None:
+    """claude-config #33's two modes. The .22-from-.22 survey the Insights report
+    cites happened on a VM, and VMs get their hooks only from this file."""
+    hooks = json.loads(STANDARD_FILE.read_text())["hooks"]
+    bash = [
+        h["command"]
+        for group in hooks["PreToolUse"]
+        if group.get("matcher") == "Bash"
+        for h in group["hooks"]
+    ]
+    assert "python3 ~/.claude/hooks/guard.py sshself" in bash
+    stop = [h for group in hooks.get("Stop", []) for h in group["hooks"]]
+    assert stop == [hook("python3 ~/.claude/hooks/guard.py stop", timeout=960)]
+
+
+def test_verify_asserts_the_stop_event_survived_the_merge() -> None:
+    verify = yaml.safe_load((FILES.parent / "verify.yml").read_text())[0]
+    survived = [
+        t
+        for t in verify["tasks"]
+        if t.get("name") == "Assert the standard's settings keys survived the merge"
+    ]
+    assert len(survived) == 1
+    assert (
+        "(vm_settings.hooks | default({})).Stop is defined"
+        in (survived[0]["ansible.builtin.assert"]["that"])
+    )
+
+
 def test_cli_fails_on_settings_it_cannot_parse() -> None:
     """A truncated settings.json must stop the play, not be replaced by the
     standard alone — that would drop every host-only key and report success."""

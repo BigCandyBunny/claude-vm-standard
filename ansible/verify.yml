@@ -269,6 +269,7 @@
           - (vm_settings.hooks | default({})).PreToolUse is defined
           - (vm_settings.hooks | default({})).PostToolUse is defined
           - (vm_settings.hooks | default({})).UserPromptSubmit is defined
+          - (vm_settings.hooks | default({})).Stop is defined
           - (vm_settings.statusLine | default({})).command | default('')
             is search('statusline-command.sh')
           - (vm_settings.enabledPlugins | default({}))['pyright-lsp@claude-plugins-official']
@@ -637,6 +638,68 @@
           Re-run deploy-claude-standard.yml. Smoke output: {{ tdd_smoke.stdout }}
           {{ tdd_smoke.stderr | default('') }}
         success_msg: "guard.py tdd refuses without a red and allows after one."
+
+    # The mode assert proves sshself and stop are WIRED; this proves guard.py
+    # RUNS them. A guard.py from before claude-config #33 is byte-identical to
+    # a stale golden and wired by settings.json, yet falls through to `return 0`
+    # for both modes: green and doing nothing (adversary, 2026-11-16).
+    # tests/test_verify_sshself_smoke.py runs this shell against a real guard.
+    - name: Fire guard.py sshself and look for the stop mode
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          g={{ claude_home | quote }}/hooks/guard.py
+          d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          # The event goes through a file, not a pipe: a guard that exits
+          # without reading stdin would turn a pipe's status into the writer's
+          # broken-pipe error rather than the guard's own exit code.
+          # GUARD_SSH_CONFIG=/dev/null: the smoke tests the guard, not this
+          # VM's ssh config, where a Host * ProxyJump or Port would make the
+          # guard rightly allow and the smoke read that as broken.
+          fire() {
+            python3 -c 'import json,sys; print(json.dumps({"cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1" > "$d/event.json"
+            GUARD_SSH_CONFIG=/dev/null python3 "$g" sshself < "$d/event.json" >/dev/null 2>>"$d/err"
+            echo $?
+          }
+          self=$(fire "ssh 127.0.0.1 true")
+          forwarded=$(fire "ssh 127.0.0.1 -p 2222 true")
+          name=$(fire "ssh $(hostname) true")
+          # The only case answered by the interface probe (ip -o addr), the part
+          # that catches the Insights incident: .22 to its own 192.0.2.22.
+          own=$(fire "ssh {{ ansible_default_ipv4.address }} true")
+          if grep -qF 'mode == "stop"' "$g"; then stop=1; else stop=0; fi
+          echo "$self $forwarded $name $own $stop"
+          # A crash shows as exit 1 with no reason unless its traceback travels.
+          cat "$d/err" >&2
+        executable: /bin/bash
+      register: sshself_smoke
+      changed_when: false
+      check_mode: false
+
+    - name: Assert guard.py sshself refuses this host and stop is a mode
+      vars:
+        rc_self: "{{ (sshself_smoke.stdout.split() + ['?'] * 5)[0] }}"
+        rc_forwarded: "{{ (sshself_smoke.stdout.split() + ['?'] * 5)[1] }}"
+        rc_hostname: "{{ (sshself_smoke.stdout.split() + ['?'] * 5)[2] }}"
+        rc_own_address: "{{ (sshself_smoke.stdout.split() + ['?'] * 5)[3] }}"
+        has_stop: "{{ (sshself_smoke.stdout.split() + ['?'] * 5)[4] }}"
+      ansible.builtin.assert:
+        that:
+          - rc_self == '2'
+          - rc_forwarded == '0'
+          - rc_hostname == '2'
+          - rc_own_address == '2'
+          - has_stop == '1'
+        fail_msg: >-
+          guard.py on {{ inventory_hostname }}: ssh 127.0.0.1 exit {{ rc_self }} (want 2),
+          a forwarded port exit {{ rc_forwarded }} (want 0), ssh to its own hostname
+          exit {{ rc_hostname }} (want 2), ssh to its own address
+          {{ ansible_default_ipv4.address | default('?') }} exit {{ rc_own_address }}
+          (want 2), stop mode present {{ has_stop }} (want 1).
+          A guard.py without the modes reads 0 0 0 0 0: check the golden checkout carries
+          claude-config #33, then re-run deploy-claude-standard.yml.
+          {{ sshself_smoke.stderr | default('') }}
+        success_msg: "guard.py sshself refuses this host, allows a forwarded port; stop is a mode."
 
     # The standard mode, fired against a scratch HOME rather than the real one:
     # a mirror (no .git) must refuse a Write into house/, and an author host

@@ -68,9 +68,11 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   `<repo>/.claude/settings.json` or `settings.local.json`, which the deploy never touches — with
   one exception that is not ours to change: `autoMode` is read from user settings only, so `.22`'s
   trade-flow block stays in its `~/.claude/settings.json` and is deliberately not pruned.
-  It wires seven `guard.py` modes: `standard` and `tdd` on edits and on Bash (where `tdd` judges a
-  `.py` a command writes, since 2026-10-23), `spec` / `review` / `interactive` / `ci` on Bash, and
-  `context` on the prompt. **`ci` joined that list on 2026-08-24**, and its absence is worth
+  It wires nine `guard.py` modes: `standard` and `tdd` on edits and on Bash (where `tdd` judges a
+  `.py` a command writes, since 2026-10-23), `spec` / `review` / `interactive` / `sshself` / `ci` on
+  Bash, `context` on the prompt, and `stop` at the end of a turn. `sshself` (2026-11-16) refuses an
+  ssh/scp/rsync to the host it runs on; `stop` reports a red `[ci] gate` and never blocks. The
+  standard owns `hooks.Stop` whole, as it does `PreToolUse`: a host's own Stop hook is replaced. **`ci` joined that list on 2026-08-24**, and its absence is worth
   recording: `ci_block` had been implemented since 2026-08-16 and wired by hand on `bb` and `.22`
   only, so on seven hosts the gate a repo declared in its own `guard.toml` had never run once. The
   merge is recursive but not additive **within** a list — each hook event's list is replaced whole — so the
@@ -215,6 +217,7 @@ playbook, then the suites that need no fleet — 305 checks in all:
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
 | `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, `--check` names what it would add, verify asserts the URL |
+| `test_verify_sshself_smoke.py` | verify fires `guard.py sshself` on the VM (refuses 127.0.0.1 and its hostname, allows a forwarded port) and finds the `stop` mode; run here against a real and a stale guard |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
