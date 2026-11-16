@@ -6,7 +6,7 @@ Wires claude-config #33's two `guard.py` modes on the nine `claude_vms`:
 
 The Insights report's motivating mistake, surveying .22 over ssh from .22 itself, happened on a VM. VMs take
 their hooks only from `ansible/files/settings.standard.json`. Branch `feat/vm-sshself-stop`. Written 2026-11-16.
-**Waiting for approval.**
+**Run on 2026-11-16; the result is under *Outcome* at the end.**
 
 ## Preconditions
 
@@ -69,3 +69,15 @@ their hooks only from `ansible/files/settings.standard.json`. Branch `feat/vm-ss
    the gate (29 s for claude-config on bb). Not measured on VM repos.
 3. **A remote-control or herdr session on a VM** gets no disruption from a Stop hook that prints a
    `systemMessage`. Not tested.
+
+## Outcome (2026-11-16)
+
+| # | Result |
+| --- | --- |
+| 0 | claude-config #33 and #34, and claude-vm-standard #85 (`1ab5f0c`), merged. Three adversary rounds on #85; the last was NO-GO on the own-address gap, which was fixed before the merge. |
+| 1 | Golden checkout at `db3bf3e` (#34). |
+| 2 | `preflight.sh` ALL PASS. |
+| 3 | vm-420 `--check --diff`: changed=5 — `CLAUDE.md`, `house/`, `hooks/guard.py`, `skills/ship/`, `settings.json` (+`guard.py sshself`, +`guard.py stop`). Nothing else. |
+| 4 | vm-420: changed=5; `verify.yml --limit vm-420` ok=73 failed=0, sshself smoke green. On the host: `ssh 192.0.2.20` exit 2, `ssh web` (its hostname) exit 2, `ssh 192.0.2.21` exit 0. **`ssh vm-420` exit 0**: the inventory name is not a name the host knows itself by (assumption 1). It is recorded here and not fixed in this rollout. |
+| 5 | Fleet: changed=5 on the 8 others, failed=0 everywhere. `verify.yml` failed=0 on 9, sshself smoke passed on 9. Second deploy changed=0 on 9. `make check-all` rc=0. |
+| 6 | bb-laptop fast-forwarded to `db3bf3e` (#34). |
