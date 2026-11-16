@@ -29,6 +29,15 @@ if [[ -r "$SCRIPT_DIR/load-env.sh" ]]; then
 else
   print -r -- "WARN: no load-env.sh beside $0; .env not loaded"
 fi
+# The interactive sign-in expires and launchd cannot renew it. A long-lived
+# token from `claude setup-token`, kept mode 600 outside .env (which holds no
+# tokens), keeps this job signed in. Absent, the run goes on, saying so.
+CLAUDE_TOKEN_FILE="/Users/leifnaess/.config/claude-oauth-token"
+if [[ -r "$CLAUDE_TOKEN_FILE" ]]; then
+  export CLAUDE_CODE_OAUTH_TOKEN="$(<"$CLAUDE_TOKEN_FILE")"
+else
+  print -r -- "WARN: no unattended token at $CLAUDE_TOKEN_FILE; claude runs on the interactive sign-in, which expires. Run claude setup-token and save it there (chmod 600)."
+fi
 export PATH="/Users/leifnaess/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 log() { print -r -- "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
@@ -40,8 +49,14 @@ notify() {
   /usr/bin/osascript -e "display notification \"$1\" with title \"$2\"${3:+ subtitle \"$3\"}" 2>/dev/null
 }
 
+# Hosts whose pull failed. Declared before fail() so any later failure can
+# restate them -- otherwise "no report" would hide that a host was also down.
+pull_failed=()
+
 fail() {
-  log "FAILED: $*"
+  local msg="$*"
+  (( ${#pull_failed} )) && msg="$msg; fleet pull incomplete: ${pull_failed[*]}"
+  log "FAILED: $msg"
   notify "$1" "Claude insights FAILED"
   exit 1
 }
@@ -82,21 +97,31 @@ MIN_HOSTS="${FLEET_MIN_HOSTS:-5}"
 # what MATCHED (stable on a rerun; "transferred" falls to 0 once pulled), and
 # is absent when nothing did. Zero on one host is legitimate (Claude Code's
 # cleanup period empties an idle VM); zero across the fleet is not.
-pull_failed=()
+#
+# rc 24 is "some source files vanished": Claude Code's cleanup deleted a
+# transcript mid-pull. Everything else arrived, so it is a WARN, not a failure.
+#
+# The count is what is PRESENT on the host, not what this run transferred.
 pulled_total=0
 for h in $fleet; do
-  if "$RSYNC" -a -m --stats --timeout=60 -e "ssh -o BatchMode=yes -o ConnectTimeout=15" \
-       '--include=*/' '--include=/*/*.jsonl' '--exclude=*' \
-       "leif@$h:.claude/projects/" "$PROJECTS_DIR/" >"$pull_out" 2>"$pull_err"; then
+  "$RSYNC" -a -m --stats --timeout=60 -e "ssh -o BatchMode=yes -o ConnectTimeout=15" \
+    '--include=*/' '--include=/*/*.jsonl' '--exclude=*' \
+    "leif@$h:.claude/projects/" "$PROJECTS_DIR/" >"$pull_out" 2>"$pull_err"
+  prc=$?
+  if (( prc == 0 || prc == 24 )); then
+    (( prc == 24 )) && log "WARN: $h: a file vanished mid-pull (rsync rc 24): $(tr '\n' ' ' <"$pull_err")"
     n=$(sed -n 's/^Number of files:.*reg: \([0-9,]*\).*/\1/p' "$pull_out" | tr -d ,)
     n=${n:-0}
     pulled_total=$(( pulled_total + n ))
-    log "pulled $n transcript(s) from $h"
+    log "$n transcript(s) present on $h"
   else
-    log "WARN: pull from $h failed: $(tr '\n' ' ' <"$pull_err")"
+    log "WARN: pull from $h failed (rsync rc $prc): $(tr '\n' ' ' <"$pull_err")"
     pull_failed+=("$h")
   fi
 done
+# Nothing answered: the zero below would blame the filters for a network fault.
+(( ${#pull_failed} < ${#fleet} )) ||
+  fail "pull failed on all ${#fleet} host(s) — see the WARN lines above; the report was NOT generated"
 (( pulled_total > 0 )) ||
   fail "pulled 0 transcripts from ${#fleet} host(s) — the filters or Claude Code's transcript layout changed; the report was NOT generated"
 
@@ -143,6 +168,11 @@ push_summary() {
     return 1
   fi
   [[ -s "$staged" ]] || { log "WARN: summarizer produced an empty file"; return 1; }
+  # A partial report must not reach the 08:00 digest looking like the fleet's.
+  if (( ${#pull_failed} )); then
+    print -r -- "" >>"$staged"
+    print -r -- "**Partial report — fleet pull incomplete: ${pull_failed[*]}.** This report covers the other $(( ${#fleet} - ${#pull_failed} )) host(s) and bb." >>"$staged"
+  fi
 
   if ! scp -o BatchMode=yes -o ConnectTimeout=15 \
         "$staged" "leif@${HERMES_HOST}:${HERMES_DEST}" >/dev/null 2>"$WORKDIR/scp.err"; then

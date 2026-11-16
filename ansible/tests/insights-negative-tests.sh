@@ -28,6 +28,8 @@ set -uo pipefail
 export INSIGHTS_NO_NOTIFY=1
 # The floor's default (5) is what case 6 measures against, not a caller's export.
 unset FLEET_MIN_HOSTS
+# Cases 18-19 measure what the runner exports, not what the caller had.
+unset CLAUDE_CODE_OAUTH_TOKEN
 
 cd "$(dirname "$0")/.." || exit 1
 SRC="scripts/insights-report.sh"
@@ -85,6 +87,22 @@ make_stub "$STUB_EMPTY" "$EMPTY_FIXTURE"
 STUB_ONE_DOWN="$WORK/rsync-one-down"
 printf '#!/bin/sh\ncase "$*" in *@10.0.0.3:*) echo "ssh: connect to host 10.0.0.3: timed out" >&2; exit 255;; esac\nexec "%s" "$@"\n' "$STUB_OK" >"$STUB_ONE_DOWN"
 chmod +x "$STUB_ONE_DOWN"
+STUB_ALL_DOWN="$WORK/rsync-all-down"
+printf '#!/bin/sh\necho "ssh: connect to host: timed out" >&2\nexit 255\n' >"$STUB_ALL_DOWN"
+chmod +x "$STUB_ALL_DOWN"
+# Host 10.0.0.2 copies normally, then reports exit 24: a source file vanished
+# mid-transfer (Claude Code's cleanup deleting an old transcript).
+STUB_VANISHED="$WORK/rsync-vanished"
+printf '#!/bin/sh\n"%s" "$@" || exit $?\ncase "$*" in *@10.0.0.2:*) echo "file has vanished: sess-old.jsonl" >&2; exit 24;; esac\n' "$STUB_OK" >"$STUB_VANISHED"
+chmod +x "$STUB_VANISHED"
+# The Hermes push, for the cases that need it: a summarizer that prints a fixed
+# summary, and an scp that copies the staged file into $WORK instead of to
+# vm-225. variant_push() refuses to emit a runner whose scp was not replaced.
+FAKE_SUMMARIZER="$WORK/fake-summarizer.py"
+printf 'print("## At a glance\\nfixture summary")\n' >"$FAKE_SUMMARIZER"
+STUB_SCP="$WORK/scp-stub"
+printf '#!/bin/sh\nfor a; do last2=$last1; last1=$a; done\ncp "$last2" "%s/hermes-pushed.md"\n' "$WORK" >"$STUB_SCP"
+chmod +x "$STUB_SCP"
 FIVE_HOSTS="10.0.0.1 10.0.0.2 10.0.0.3 10.0.0.4 10.0.0.5"
 
 # variant <name> <sed-expr...> ; emits a patched runner pointed at a temp report dir
@@ -110,6 +128,20 @@ variant() {
   local expr
   for expr in "$@"; do sed -i '' "$expr" "$out"; done
   chmod +x "$out"
+  printf '%s' "$out"
+}
+
+# variant_push <name> <sed-expr...> ; a variant whose Hermes push lands in
+# $WORK/hermes-pushed.md. Aborts unless both the summarizer and scp seams took.
+variant_push() {
+  local out
+  out=$(variant "$@") || exit 2
+  sed -i '' "s|^SUMMARIZER=.*|SUMMARIZER=\"$FAKE_SUMMARIZER\"|" "$out"
+  sed -i '' "s|^  if ! scp -o BatchMode|  if ! $STUB_SCP -o BatchMode|" "$out"
+  grep -qxF "SUMMARIZER=\"$FAKE_SUMMARIZER\"" "$out" &&
+    grep -qF "if ! $STUB_SCP -o BatchMode" "$out" &&
+    ! grep -qE '^ *if ! scp ' "$out" ||
+    { echo "ABORT  variant_push $1: Hermes seams not substituted" >&2; exit 2; }
   printf '%s' "$out"
 }
 
@@ -251,11 +283,11 @@ run_case "a fleet that sends no transcripts is caught" "pulled 0 transcripts fro
 r=$(variant counts \
       's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
 out=$("$r" 2>&1)
-if grep -qF "pulled 1 transcript(s) from 10.0.0.4" <<<"$out"; then
+if grep -qF "1 transcript(s) present on 10.0.0.4" <<<"$out"; then
   printf 'PASS  %s\n' "each host's transcript count is logged"
   PASS=$((PASS + 1))
 else
-  printf 'FAIL  %s\n      got: %s\n' "each host's transcript count is logged" "$(grep -m3 -E 'pulled|FAILED' <<<"$out" | tr '\n' ' ')"
+  printf 'FAIL  %s\n      got: %s\n' "each host's transcript count is logged" "$(grep -m3 -E 'present on|FAILED' <<<"$out" | tr '\n' ' ')"
   FAIL=$((FAIL + 1))
 fi
 
@@ -263,11 +295,106 @@ fi
 #     of what was TRANSFERRED falls to 0 here and would fail every run in which
 #     no VM had a new session; the count must be of what MATCHED.
 out=$("$r" 2>&1)
-if grep -qF "pulled 1 transcript(s) from 10.0.0.4" <<<"$out"; then
+if grep -qF "1 transcript(s) present on 10.0.0.4" <<<"$out"; then
   printf 'PASS  %s\n' "the count is the same on an up-to-date rerun"
   PASS=$((PASS + 1))
 else
-  printf 'FAIL  %s\n      got: %s\n' "the count is the same on an up-to-date rerun" "$(grep -m3 -E 'pulled|FAILED' <<<"$out" | tr '\n' ' ')"
+  printf 'FAIL  %s\n      got: %s\n' "the count is the same on an up-to-date rerun" "$(grep -m3 -E 'present on|FAILED' <<<"$out" | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+
+# 13. -m prunes the directories the filters emptied. Without it bb collects an
+#     empty subagents/ and memory/ tree for every session on every VM.
+got="$(dirname "$r")/projects"
+empties=$(cd "$got" 2>/dev/null && find . -mindepth 1 -type d -empty | tr '\n' ' ')
+if [ -z "$empties" ]; then
+  printf 'PASS  %s\n' "the pull leaves no empty directories behind"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      empty dirs: %s\n' "the pull leaves no empty directories behind" "$empties"
+  FAIL=$((FAIL + 1))
+fi
+
+# 14. Every host unreachable. The total is 0, but the cause is the network, not
+#     the filters -- the failure must say so, not blame the transcript layout.
+r=$(variant all-down "s|^RSYNC=.*|RSYNC=\"$STUB_ALL_DOWN\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+run_case "a fleet with every host down says so" "pull failed on all 5 host(s)" "$r"
+out=$("$r" 2>&1)
+if grep -qF "transcript layout changed" <<<"$out"; then
+  printf 'FAIL  %s\n      blamed the layout: %s\n' "an all-down fleet does not blame the layout" "$(grep -m1 FAILED <<<"$out")"
+  FAIL=$((FAIL + 1))
+else
+  printf 'PASS  %s\n' "an all-down fleet does not blame the layout"
+  PASS=$((PASS + 1))
+fi
+
+# 15. rsync exit 24: a transcript vanished mid-pull (Claude Code's cleanup).
+#     Everything else arrived; that host is not a failure.
+r=$(variant vanished "s|^RSYNC=.*|RSYNC=\"$STUB_VANISHED\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+out=$("$r" 2>&1); rc=$?
+if [ $rc -eq 0 ] && grep -qF "1 transcript(s) present on 10.0.0.2" <<<"$out"; then
+  printf 'PASS  %s\n' "a file vanishing mid-pull is not a failed host"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      rc=%s: %s\n' "a file vanishing mid-pull is not a failed host" "$rc" "$(grep -m2 -E 'WARN|FAILED' <<<"$out" | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+
+# 16. One host down: the summary Hermes delivers at 08:00 must say the fleet
+#     pull was incomplete, or the digest reads like full-fleet coverage.
+rm -f "$WORK/hermes-pushed.md"
+r=$(variant_push partial-push "s|^RSYNC=.*|RSYNC=\"$STUB_ONE_DOWN\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+HERMES_HOST=192.0.2.1 "$r" >/dev/null 2>&1
+if grep -qF "fleet pull incomplete: 10.0.0.3" "$WORK/hermes-pushed.md" 2>/dev/null; then
+  printf 'PASS  %s\n' "a partial pull is marked in the Hermes summary"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      pushed: %s\n' "a partial pull is marked in the Hermes summary" "$(tr '\n' ' ' <"$WORK/hermes-pushed.md" 2>/dev/null || echo '<nothing pushed>')"
+  FAIL=$((FAIL + 1))
+fi
+
+# 17. One host down AND claude writes no report: the final FAILED line must
+#     still name the host, not only the later failure.
+r=$(variant down-then-noop "s|^RSYNC=.*|RSYNC=\"$STUB_ONE_DOWN\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|/usr/bin/true|')
+out=$("$r" 2>&1)
+if grep 'FAILED:' <<<"$out" | grep -F 'wrote no new report' | grep -qF 'fleet pull incomplete: 10.0.0.3'; then
+  printf 'PASS  %s\n' "a later failure restates the incomplete pull"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      got: %s\n' "a later failure restates the incomplete pull" "$(grep -m1 'FAILED:' <<<"$out")"
+  FAIL=$((FAIL + 1))
+fi
+
+# 18. The interactive sign-in expires and launchd cannot renew it. A token
+#     file from `claude setup-token` must reach claude as CLAUDE_CODE_OAUTH_TOKEN.
+printf 'tok-fixture\n' >"$WORK/oauth-token"
+r=$(variant token "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/oauth-token\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf %s "${CLAUDE_CODE_OAUTH_TOKEN:-unset}" >"$REPORT_DIR/report-ok.html"|')
+"$r" >/dev/null 2>&1
+seen=$(cat "$(dirname "$r")"/reports/report-ok.html 2>/dev/null)
+if [ "$seen" = "tok-fixture" ]; then
+  printf 'PASS  %s\n' "the token file reaches claude"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      claude saw CLAUDE_CODE_OAUTH_TOKEN=%s\n' "the token file reaches claude" "${seen:-<no report>}"
+  grep -qxF "CLAUDE_TOKEN_FILE=\"$WORK/oauth-token\"" "$r" || printf '      (and the CLAUDE_TOKEN_FILE seam is absent)\n'
+  FAIL=$((FAIL + 1))
+fi
+
+# 19. No token file: the run still works on the interactive sign-in, but says
+#     it is living on borrowed time.
+r=$(variant no-token "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/no-such-token\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+out=$("$r" 2>&1); rc=$?
+if [ $rc -eq 0 ] && grep -qF "WARN: no unattended token" <<<"$out"; then
+  printf 'PASS  %s\n' "a missing token file is warned about, not fatal"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      rc=%s, warned: %s\n' "a missing token file is warned about, not fatal" "$rc" "$(grep -c 'no unattended token' <<<"$out")"
   FAIL=$((FAIL + 1))
 fi
 

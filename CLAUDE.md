@@ -100,7 +100,7 @@ ansible/tests/negative-tests.sh                        # 27 tests; breaks a fixt
 python3 -m pytest ansible/tests/test_merge_settings.py # 26 tests; the settings merge, the prune, and the play's wiring
 python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
 python3 -m pytest ansible/tests/test_deploy_floor.py   # 5 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms
-python3 -m pytest ansible/tests/test_deploy_mcp.py     # 5 tests; the user-scope MCP servers: deploy and verify agree
+python3 -m pytest ansible/tests/test_deploy_mcp.py     # 6 tests; the user-scope MCP servers: deploy and verify agree
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
@@ -108,7 +108,7 @@ ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly ve
 ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
 ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
-ansible/tests/insights-negative-tests.sh               # 14 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
+ansible/tests/insights-negative-tests.sh               # 22 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source

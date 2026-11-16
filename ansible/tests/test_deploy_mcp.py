@@ -76,6 +76,25 @@ def test_the_deploy_adds_only_what_is_absent_and_never_in_check_mode() -> None:
     assert add.get("failed_when") == "mcp_add.rc != 0"
 
 
+def test_a_dry_run_names_each_server_it_would_register() -> None:
+    # The add is skipped in check mode, so without this a --check on a host
+    # missing a server reports changed=0 -- indistinguishable from "all present".
+    notes = [
+        t
+        for t in deploy_play()["tasks"]
+        if "ansible.builtin.debug" in t and t.get("loop") == "{{ mcp_probe.results }}"
+    ]
+    assert len(notes) == 1
+    note = notes[0]
+    assert note.get("when") == [
+        "ansible_check_mode",
+        "item is not skipped",
+        "item.rc != 0",
+    ]
+    assert "would register" in note["ansible.builtin.debug"]["msg"]
+    assert "{{ item.item.name }}" in note["ansible.builtin.debug"]["msg"]
+
+
 def test_verify_reads_each_server_back_and_asserts_its_url() -> None:
     play = verify_play()
     probes = tasks_running(play, "mcp get")

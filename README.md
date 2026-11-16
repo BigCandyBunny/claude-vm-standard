@@ -214,7 +214,7 @@ playbook, then the suites that need no fleet — 305 checks in all:
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
-| `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, verify asserts the URL |
+| `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, `--check` names what it would add, verify asserts the URL |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
@@ -558,6 +558,16 @@ run further out, silently. A calendar schedule survives reboots at the cost of a
 The wrapper exists for the same reason `monthly-update.sh` does: launchd supplies almost no
 environment, and `claude` lives in `~/.local/bin`.
 
+**It needs a token that does not expire.** The interactive sign-in has a fixed end date that
+`claude auth login` does not move, and launchd cannot renew it. The wrapper exports
+`CLAUDE_CODE_OAUTH_TOKEN` from `~/.config/claude-oauth-token` when that file exists, and warns in
+the log when it does not. Once, in your own terminal on bb:
+
+```bash
+claude setup-token                      # interactive; prints the token
+umask 077; pbpaste > ~/.config/claude-oauth-token   # after copying it
+```
+
 It **asserts a new report file appeared** rather than trusting the exit code. `claude -p` returns 0
 having produced nothing if the command is unrecognised or the session data is unreadable — the same
 vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negative-tests.sh` covers
@@ -571,10 +581,13 @@ by UUID, so nothing collides with bb's; `*.jsonl` is git-ignored in `~/.claude`,
 reaches `claude-config`. An inventory below `FLEET_MIN_HOSTS` fails the run **before** claude, and
 so does a fleet that answers but sends **zero transcripts** — rsync exits 0 when its filters match
 nothing, so each host's count is read from `--stats` (`reg:`, what matched, stable on a rerun) and
-logged. An unreachable host is logged, the report is still generated, and the run then **fails
-naming the host**. Nine more cases in the same suite cover this, running the real rsync against a
-fixture fleet, so reordering or dropping a filter, or counting transfers instead of matches, turns
-them red. First live run, 2026-11-16 under
+logged as `N transcript(s) present on <host>`. An unreachable host is logged, the report is still
+generated, the summary pushed to Hermes is marked **partial**, and the run then **fails naming the
+host** — so does any later failure, which restates it. Every host unreachable fails as such, not as
+a filter fault. rsync rc 24 (a transcript deleted mid-pull by Claude Code's cleanup) is a WARN, not
+a failed host. Fifteen more cases in the same suite cover this, running the real rsync against a
+fixture fleet, so reordering or dropping a filter, dropping `-m`, or counting transfers instead of
+matches, turns them red. First live run, 2026-11-16 under
 `env -i`: 9/9 hosts, 70 transcripts (33 from vm-222), 283 MB, 9 s.
 
 ### The Hermes digest — 08:00 on the 1st and 15th
