@@ -28,7 +28,7 @@ set -uo pipefail
 export INSIGHTS_NO_NOTIFY=1
 # The floor's default (5) is what case 6 measures against, not a caller's export.
 unset FLEET_MIN_HOSTS
-# Cases 18-19 measure what the runner exports, not what the caller had.
+# Cases 18, 19, 21 and 22 measure what the runner exports, not what the caller had.
 unset CLAUDE_CODE_OAUTH_TOKEN
 
 cd "$(dirname "$0")/.." || exit 1
@@ -101,8 +101,17 @@ chmod +x "$STUB_VANISHED"
 FAKE_SUMMARIZER="$WORK/fake-summarizer.py"
 printf 'print("## At a glance\\nfixture summary")\n' >"$FAKE_SUMMARIZER"
 STUB_SCP="$WORK/scp-stub"
-printf '#!/bin/sh\nfor a; do last2=$last1; last1=$a; done\ncp "$last2" "%s/hermes-pushed.md"\n' "$WORK" >"$STUB_SCP"
+printf '#!/bin/sh\nprintf "%%s\\n" "${CLAUDE_CODE_OAUTH_TOKEN-unset}" >>"%s/scp-env"\nfor a; do last2=$last1; last1=$a; done\ncp "$last2" "%s/hermes-pushed.md"\n' "$WORK" "$WORK" >"$STUB_SCP"
 chmod +x "$STUB_SCP"
+# Records whether the OAuth token reached rsync's environment, then pulls.
+STUB_ENVSPY="$WORK/rsync-envspy"
+printf '#!/bin/sh\nprintf "%%s\\n" "${CLAUDE_CODE_OAUTH_TOKEN-unset}" >>"%s/rsync-env"\nexec "%s" "$@"\n' "$WORK" "$STUB_OK" >"$STUB_ENVSPY"
+chmod +x "$STUB_ENVSPY"
+# Host 10.0.0.2 copies, then exits 23: a partial transfer (permissions, I/O).
+# Unlike 24 that is a real failure, and must stay one.
+STUB_PARTIAL="$WORK/rsync-partial"
+printf '#!/bin/sh\n"%s" "$@" || exit $?\ncase "$*" in *@10.0.0.2:*) echo "rsync error: some files could not be transferred (code 23)" >&2; exit 23;; esac\n' "$STUB_OK" >"$STUB_PARTIAL"
+chmod +x "$STUB_PARTIAL"
 FIVE_HOSTS="10.0.0.1 10.0.0.2 10.0.0.3 10.0.0.4 10.0.0.5"
 
 # variant <name> <sed-expr...> ; emits a patched runner pointed at a temp report dir
@@ -118,11 +127,14 @@ variant() {
   sed -i '' "s|^PROJECTS_DIR=.*|PROJECTS_DIR=\"$dir/projects\"|" "$out"
   sed -i '' "s|^FLEET_HOSTS=.*|FLEET_HOSTS=\"$FIVE_HOSTS\"|" "$out"
   sed -i '' "s|^RSYNC=.*|RSYNC=\"$STUB_OK\"|" "$out"
+  # The real token file, once it exists, must not leak into the stubs.
+  sed -i '' "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/no-default-token\"|" "$out"
   # sed exits 0 having matched nothing. A missed substitution here would pull
   # the real fleet into the real ~/.claude/projects -- refuse to run instead.
   local want
   for want in "REPORT_DIR=\"$dir/reports\"" "PROJECTS_DIR=\"$dir/projects\"" \
-              "FLEET_HOSTS=\"$FIVE_HOSTS\"" "RSYNC=\"$STUB_OK\""; do
+              "FLEET_HOSTS=\"$FIVE_HOSTS\"" "RSYNC=\"$STUB_OK\"" \
+              "CLAUDE_TOKEN_FILE=\"$WORK/no-default-token\""; do
     grep -qxF "$want" "$out" || { echo "ABORT  variant $name: '$want' not substituted" >&2; exit 2; }
   done
   local expr
@@ -347,12 +359,15 @@ fi
 rm -f "$WORK/hermes-pushed.md"
 r=$(variant_push partial-push "s|^RSYNC=.*|RSYNC=\"$STUB_ONE_DOWN\"|" \
       's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
-HERMES_HOST=192.0.2.1 "$r" >/dev/null 2>&1
-if grep -qF "fleet pull incomplete: 10.0.0.3" "$WORK/hermes-pushed.md" 2>/dev/null; then
+HERMES_HOST=192.0.2.1 "$r" >/dev/null 2>&1; rc=$?
+# Four of five hosts answered: the line must say 4, and the run must still fail.
+if [ $rc -eq 1 ] &&
+   grep -qF "fleet pull incomplete: 10.0.0.3" "$WORK/hermes-pushed.md" 2>/dev/null &&
+   grep -qF "covers the other 4 host(s) and bb" "$WORK/hermes-pushed.md"; then
   printf 'PASS  %s\n' "a partial pull is marked in the Hermes summary"
   PASS=$((PASS + 1))
 else
-  printf 'FAIL  %s\n      pushed: %s\n' "a partial pull is marked in the Hermes summary" "$(tr '\n' ' ' <"$WORK/hermes-pushed.md" 2>/dev/null || echo '<nothing pushed>')"
+  printf 'FAIL  %s\n      rc=%s, pushed: %s\n' "a partial pull is marked in the Hermes summary" "$rc" "$(tr '\n' ' ' <"$WORK/hermes-pushed.md" 2>/dev/null || echo '<nothing pushed>')"
   FAIL=$((FAIL + 1))
 fi
 
@@ -395,6 +410,45 @@ if [ $rc -eq 0 ] && grep -qF "WARN: no unattended token" <<<"$out"; then
   PASS=$((PASS + 1))
 else
   printf 'FAIL  %s\n      rc=%s, warned: %s\n' "a missing token file is warned about, not fatal" "$rc" "$(grep -c 'no unattended token' <<<"$out")"
+  FAIL=$((FAIL + 1))
+fi
+
+# 20. rsync rc 23 (partial transfer) is a failed host. Only 24 is exempt; a
+#     widened exemption would quietly accept permission and I/O errors.
+r=$(variant partial-23 "s|^RSYNC=.*|RSYNC=\"$STUB_PARTIAL\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf x >"$REPORT_DIR/report-ok.html"|')
+run_case "rsync rc 23 still fails the host" "fleet pull incomplete: 10.0.0.2" "$r"
+
+# 21. An empty token file (pbpaste with an empty clipboard) is no token: warn,
+#     and do not hand claude an empty CLAUDE_CODE_OAUTH_TOKEN.
+: >"$WORK/empty-token-file"
+r=$(variant empty-token "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/empty-token-file\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf %s "${CLAUDE_CODE_OAUTH_TOKEN-unset}" >"$REPORT_DIR/report-ok.html"|')
+out=$("$r" 2>&1)
+seen=$(cat "$(dirname "$r")"/reports/report-ok.html 2>/dev/null)
+if [ "$seen" = "unset" ] && grep -qF "WARN: no unattended token" <<<"$out"; then
+  printf 'PASS  %s\n' "an empty token file is warned about and not exported"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      claude saw CLAUDE_CODE_OAUTH_TOKEN=%s, warned: %s\n' "an empty token file is warned about and not exported" "${seen:-<empty>}" "$(grep -c 'no unattended token' <<<"$out")"
+  FAIL=$((FAIL + 1))
+fi
+
+# 22. The token reaches claude and nothing else: not rsync/ssh to nine hosts,
+#     not the scp to Hermes.
+rm -f "$WORK/rsync-env" "$WORK/scp-env"
+r=$(variant_push token-scope "s|^RSYNC=.*|RSYNC=\"$STUB_ENVSPY\"|" \
+      "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/oauth-token\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf %s "${CLAUDE_CODE_OAUTH_TOKEN-unset}" >"$REPORT_DIR/report-ok.html"|')
+HERMES_HOST=192.0.2.1 "$r" >/dev/null 2>&1
+seen=$(cat "$(dirname "$r")"/reports/report-ok.html 2>/dev/null)
+leaks=$(cat "$WORK/rsync-env" "$WORK/scp-env" 2>/dev/null | grep -vxc unset)
+calls=$(cat "$WORK/rsync-env" "$WORK/scp-env" 2>/dev/null | wc -l | tr -d ' ')
+if [ "$seen" = "tok-fixture" ] && [ "$leaks" -eq 0 ] && [ "$calls" -eq 6 ]; then
+  printf 'PASS  %s\n' "the token reaches claude and no other process"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      claude saw %s; %s of %s rsync/scp calls (want 6) had the token\n' "the token reaches claude and no other process" "${seen:-<no report>}" "$leaks" "$calls"
   FAIL=$((FAIL + 1))
 fi
 

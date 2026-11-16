@@ -108,7 +108,7 @@ ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly ve
 ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
 ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
-ansible/tests/insights-negative-tests.sh               # 22 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
+ansible/tests/insights-negative-tests.sh               # 25 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
 ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source

@@ -91,6 +91,9 @@ def test_a_dry_run_names_each_server_it_would_register() -> None:
         "item is not skipped",
         "item.rc != 0",
     ]
+    # A debug task is `ok`, so without this the PLAY RECAP of a --check still
+    # reads changed=0 on a host missing a server.
+    assert note.get("changed_when") is True
     assert "would register" in note["ansible.builtin.debug"]["msg"]
     assert "{{ item.item.name }}" in note["ansible.builtin.debug"]["msg"]
 

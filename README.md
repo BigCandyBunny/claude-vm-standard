@@ -559,9 +559,10 @@ The wrapper exists for the same reason `monthly-update.sh` does: launchd supplie
 environment, and `claude` lives in `~/.local/bin`.
 
 **It needs a token that does not expire.** The interactive sign-in has a fixed end date that
-`claude auth login` does not move, and launchd cannot renew it. The wrapper exports
-`CLAUDE_CODE_OAUTH_TOKEN` from `~/.config/claude-oauth-token` when that file exists, and warns in
-the log when it does not. Once, in your own terminal on bb:
+`claude auth login` does not move, and launchd cannot renew it. The wrapper hands
+`CLAUDE_CODE_OAUTH_TOKEN`, read from `~/.config/claude-oauth-token`, to the `claude` call alone (not
+to rsync, ssh or the scp to Hermes), and warns in the log when the file is missing or empty. Once,
+in your own terminal on bb:
 
 ```bash
 claude setup-token                      # interactive; prints the token

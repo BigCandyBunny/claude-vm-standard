@@ -31,11 +31,13 @@ else
 fi
 # The interactive sign-in expires and launchd cannot renew it. A long-lived
 # token from `claude setup-token`, kept mode 600 outside .env (which holds no
-# tokens), keeps this job signed in. Absent, the run goes on, saying so.
+# tokens), keeps this job signed in. Absent or empty, the run goes on, saying
+# so. Read here, unexported: only the claude call below gets it, not rsync/ssh
+# to every VM, nor the scp to Hermes.
 CLAUDE_TOKEN_FILE="/Users/leifnaess/.config/claude-oauth-token"
-if [[ -r "$CLAUDE_TOKEN_FILE" ]]; then
-  export CLAUDE_CODE_OAUTH_TOKEN="$(<"$CLAUDE_TOKEN_FILE")"
-else
+claude_token=""
+[[ -r "$CLAUDE_TOKEN_FILE" ]] && claude_token="$(<"$CLAUDE_TOKEN_FILE")"
+if [[ -z "$claude_token" ]]; then
   print -r -- "WARN: no unattended token at $CLAUDE_TOKEN_FILE; claude runs on the interactive sign-in, which expires. Run claude setup-token and save it there (chmod 600)."
 fi
 export PATH="/Users/leifnaess/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -127,8 +129,10 @@ done
 
 log "generating insights report"
 cd "$HOME" || fail "could not cd to $HOME"
+[[ -n "$claude_token" ]] && export CLAUDE_CODE_OAUTH_TOKEN="$claude_token"
 "$CLAUDE_BIN" -p "/insights"
 rc=$?
+[[ -n "$claude_token" ]] && unset CLAUDE_CODE_OAUTH_TOKEN
 log "claude exited rc=$rc"
 
 # The real check: did a timestamped report appear after we started?
