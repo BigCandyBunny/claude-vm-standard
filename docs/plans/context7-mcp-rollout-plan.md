@@ -2,7 +2,7 @@
 
 Registers the hosted Context7 MCP server (`https://mcp.context7.com/mcp`, HTTP transport, no API
 key) at **user scope** on the nine `claude_vms`, and makes `verify.yml` prove it stays there. Branch
-`feat/context7-mcp`. **Not yet run.**
+`feat/context7-mcp`. **Run on 2026-11-15; the result is under *Outcome* at the end.**
 
 ## Why it is a play task, not a file
 
@@ -80,3 +80,18 @@ The only file the deploy changes on a VM is `~/.claude.json`, through the CLI.
    fact; the second deploy re-adds it.
 2. The free tier's rate limit is enough for ten hosts sharing one public IP. Not measured.
 3. bb-laptop's Claude Code supports `mcp add --transport http`. Not checked; it did on bb and all nine VMs.
+
+## Outcome (2026-11-15)
+
+| # | Result |
+| --- | --- |
+| 0 | PR #78 squash-merged as `8fd05b2`; CI Gate pass (2m02s); `make check` rc=0 on `main`. Adversary GO; minors 1 and 3 fixed in the PR. |
+| 1 | `preflight.sh` ALL PASS. |
+| 2 | vm-420 `--check`: changed=0, add skipped — check mode cannot show a pending registration (known, accepted). |
+| 3 | vm-420: add `changed`; second deploy changed=0; `verify.yml --limit vm-420` ok=71 failed=0; `claude mcp get context7` → `✔ Connected`. |
+| 4 | Fleet: changed=1 on the 7 remaining hosts, changed=2 on vm-222 (the second change not identified, not the MCP add; rerun changed=0), failed=0 everywhere. Second deploy changed=0 on 9; `verify.yml` failed=0 on 9. |
+| 5 | `make check-all` rc=0; `~/.vm-verify-status` = `OK 2026-11-15 14:14 · 9 hosts, 0 failed`. |
+| 6 | **Not done.** The `bb-laptop` ssh alias resolves to 100.64.0.16, which `tailscale status` names **omarchy** (Linux, 192.0.2.120); 192.0.2.16 did not answer. Context7 was registered on omarchy instead. bb-laptop itself was offline. |
+
+Finding: since the alias points at omarchy, every `golden_author_hosts` check of `bb-laptop`
+(preflight, the deploy, the watchdog) has been checking omarchy. Open.
