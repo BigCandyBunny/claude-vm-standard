@@ -593,3 +593,54 @@
           claude CLI not found on {{ inventory_hostname }}; skipped the pyright-lsp plugin
           install and the MCP registrations. Install Claude Code, then re-run.
       when: plugin_list is skipped
+
+# bb-laptop's ~/.claude is a git clone of claude-config with untracked skills
+# of its own; the mirror below would delete them. Its deploy is a fast-forward
+# pull: settings.json (permanently dirty) and untracked paths survive, a
+# feature branch or a divergence fails loudly. A sleeping laptop warns. It is the
+# LAST play: a play whose every host fails ends the playbook, so placed earlier a
+# laptop in a bad state cancelled all nine VMs. inventory/author_hosts.yml, tests/test_author_hosts.py.
+- name: Pull the standard on the author hosts (git, never the mirror)
+  hosts: author_hosts
+  gather_facts: false
+  ignore_unreachable: true
+  vars:
+    claude_home: "~/.claude"
+  tasks:
+    - name: Read the branch ~/.claude is on
+      ansible.builtin.command:
+        cmd: git symbolic-ref --short HEAD
+        chdir: "{{ claude_home }}"
+      register: author_branch
+      changed_when: false
+      check_mode: false
+
+    # ignore_unreachable only skips the failure; without this the assert below
+    # reads an undefined stdout and fails the run over a closed laptop lid.
+    - name: Warn that an unreachable author host was not pulled
+      ansible.builtin.debug:
+        msg: >-
+          WARN {{ inventory_hostname }} unreachable: its ~/.claude was NOT pulled.
+          Run `git -C ~/.claude pull --ff-only` there when it is back.
+      when: author_branch is unreachable
+
+    - name: Stop here for an unreachable author host
+      ansible.builtin.meta: end_host
+      when: author_branch is unreachable
+
+    - name: Refuse a clone that is not on master
+      ansible.builtin.assert:
+        that: author_branch.stdout == 'master'
+        fail_msg: >-
+          {{ claude_home }} is on {{ author_branch.stdout }}, not master; a pull there
+          would not bring the standard. Switch it to master, then rerun.
+        quiet: true
+
+    - name: Fast-forward ~/.claude to origin/master
+      ansible.builtin.command:
+        cmd: git pull --ff-only
+        chdir: "{{ claude_home }}"
+      environment:
+        LC_ALL: C
+      register: author_pull
+      changed_when: "'Already up to date' not in author_pull.stdout"

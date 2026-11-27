@@ -1,0 +1,18 @@
+# Author hosts: machines whose ~/.claude is a git clone of claude-config.
+# Not a Proxmox guest, so proxmox_tag.py cannot derive it; this is the one
+# hand-kept list. They get `git pull --ff-only`, never the claude_vms mirror
+# (rsync --delete would remove their untracked local skills) and never the
+# linux_vms plays (bb-laptop is Arch, those are apt). bb, the other author host,
+# is the control node and pulls its own ~/.claude. tests/test_author_hosts.py.
+all:
+  children:
+    author_hosts:
+      hosts:
+        bb-laptop:
+          # bb's ~/.ssh/config resolves the alias: LAN when reachable, else the
+          # tailnet, with HostKeyAlias 192.0.2.16 so BatchMode never prompts.
+          ansible_host: bb-laptop
+          ansible_user: leif
+          # ansible.cfg's host_key_checking = False would accept any key; the
+          # laptop's .16 is DHCP, so another device could answer there.
+          ansible_ssh_common_args: "-o StrictHostKeyChecking=yes"

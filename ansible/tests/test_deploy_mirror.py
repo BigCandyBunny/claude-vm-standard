@@ -50,7 +50,7 @@ def run_skills_mirror(tmp_path: Path) -> subprocess.CompletedProcess[str]:
 
     Author: Leif Naess
     """
-    play = yaml.safe_load(PLAYBOOK.read_text())[-1]
+    play = next(p for p in yaml.safe_load(PLAYBOOK.read_text()) if p["hosts"] == "claude_vms")
     by_name = {t.get("name"): t for t in play["tasks"] if isinstance(t, dict)}
     assert SKILLS_TASK in by_name, f"deploy-claude-standard.yml lost: {SKILLS_TASK}"
     fixture = [

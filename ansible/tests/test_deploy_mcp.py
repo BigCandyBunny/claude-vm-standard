@@ -21,7 +21,7 @@ EXPECTED = [{"name": "context7", "url": "https://mcp.context7.com/mcp"}]
 
 
 def deploy_play() -> dict[str, Any]:
-    return yaml.safe_load(DEPLOY.read_text())[-1]
+    return next(p for p in yaml.safe_load(DEPLOY.read_text()) if p["hosts"] == "claude_vms")
 
 
 def verify_play() -> dict[str, Any]:

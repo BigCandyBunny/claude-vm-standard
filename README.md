@@ -850,6 +850,17 @@ Class comes from the VMID range, not the description prefix, because description
 `vm-421` still read `temp-nfs-ubuntu206`, inherited from template 8001 and never updated. An
 unrecognised VMID is classed `other` and therefore never auto-rebooted.
 
+**One group is hand-kept, and it is not a VM.** `inventory/author_hosts.yml` adds `author_hosts`
+(`bb-laptop`), read alongside the script via `ansible.cfg`'s `inventory =` list. The laptop's
+`~/.claude` is a git clone of `claude-config` holding untracked skills of its own (`omarchy`,
+`diagnose-crash`), which the `claude_vms` mirror's `rsync --delete` would remove; and it is Arch,
+which the apt plays in `linux_vms` do not speak. So the deploy gives it one play of its own:
+`git pull --ff-only` on `master`. A feature branch or a divergence fails loudly; a sleeping laptop
+prints `WARN … NOT pulled`. It is the deploy's last play: a play whose every host fails ends the
+playbook, so earlier in the order a laptop on the wrong branch cancelled all nine VMs. bb, the other author host, is the control
+node and pulls its own `~/.claude`. `tests/test_author_hosts.py` runs the play against a fixture
+clone and fails if any other play ever targets `author_hosts`, `bb-laptop` or `all`.
+
 **"The fleet" is nine Linux guests, and the estate is not.** VM **327** (`.27`, name `win`) is
 Windows Server 2025 — `ostype: win11`, OVMF, TPM — and carries neither tag, so it appears in no group
 here and no playbook in this repo has ever addressed it. `proxmox-estate` records it as out of scope

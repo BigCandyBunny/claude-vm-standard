@@ -211,7 +211,7 @@ def test_env_merges_key_by_key() -> None:
 
 
 def test_the_play_prunes_the_env_overrides() -> None:
-    play = yaml.safe_load(PLAYBOOK.read_text())[-1]["vars"]
+    play = next(p for p in yaml.safe_load(PLAYBOOK.read_text()) if p["hosts"] == "claude_vms")["vars"]
     host = vm222() | {"env": dict.fromkeys(ENV_OVERRIDES, "claude-haiku-5-5")}
     host["env"]["MY_OWN"] = "1"
     out = merge_settings.merge(
@@ -226,7 +226,7 @@ def test_the_play_prunes_the_env_overrides() -> None:
 
 def test_verify_forbids_exactly_the_env_overrides_the_deploy_prunes() -> None:
     """One decision, two files: what the deploy removes and what verify refuses."""
-    prunes = yaml.safe_load(PLAYBOOK.read_text())[-1]["vars"]["settings_prune_keys"]
+    prunes = next(p for p in yaml.safe_load(PLAYBOOK.read_text()) if p["hosts"] == "claude_vms")["vars"]["settings_prune_keys"]
     verify = yaml.safe_load((FILES.parent / "verify.yml").read_text())[0]["vars"]
     pruned_env = sorted(p.removeprefix("env.") for p in prunes if p.startswith("env."))
     assert pruned_env == sorted(verify["model_override_env"]) == sorted(ENV_OVERRIDES)
@@ -305,7 +305,7 @@ SETTINGS_TASKS = [
 
 def run_settings_tasks(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     """Run the deploy's settings tasks with claude_home = tmp_path/claude."""
-    play = yaml.safe_load(PLAYBOOK.read_text())[-1]
+    play = next(p for p in yaml.safe_load(PLAYBOOK.read_text()) if p["hosts"] == "claude_vms")
     by_name = {t.get("name"): t for t in play["tasks"] if isinstance(t, dict)}
     missing = [n for n in SETTINGS_TASKS if n not in by_name]
     assert not missing, f"deploy-claude-standard.yml no longer has: {missing}"
@@ -348,7 +348,7 @@ def test_play_merges_and_prunes_a_real_host(tmp_path: Path) -> None:
 
     out = json.loads((home / "settings.json").read_text())
     standard = json.loads(STANDARD_FILE.read_text())
-    play = yaml.safe_load(PLAYBOOK.read_text())[-1]["vars"]
+    play = next(p for p in yaml.safe_load(PLAYBOOK.read_text()) if p["hosts"] == "claude_vms")["vars"]
     assert out == merge_settings.merge(
         host, standard, play["settings_prune_keys"], play["settings_prune_hooks"]
     )
