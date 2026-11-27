@@ -855,7 +855,9 @@ unrecognised VMID is classed `other` and therefore never auto-rebooted.
 `~/.claude` is a git clone of `claude-config` holding untracked skills of its own (`omarchy`,
 `diagnose-crash`), which the `claude_vms` mirror's `rsync --delete` would remove; and it is Arch,
 which the apt plays in `linux_vms` do not speak. So the deploy gives it one play of its own:
-`git pull --ff-only` on `master`. A feature branch or a divergence fails loudly; a sleeping laptop
+a bounded `git fetch` (60 s), a fast-forward proof, then `git merge --ff-only` on `master`.
+A feature branch, a divergence, or an incoming path that would overwrite local work (a modified,
+untracked or *ignored* file — git overwrites ignored ones silently) fails loudly, in `--check` too; a sleeping laptop
 prints `WARN … NOT pulled`. It is the deploy's last play: a play whose every host fails ends the
 playbook, so earlier in the order a laptop on the wrong branch cancelled all nine VMs. bb, the other author host, is the control
 node and pulls its own `~/.claude`. `tests/test_author_hosts.py` runs the play against a fixture

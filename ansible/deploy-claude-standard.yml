@@ -606,6 +606,7 @@
   ignore_unreachable: true
   vars:
     claude_home: "~/.claude"
+    author_fetch_timeout: 60
   tasks:
     - name: Read the branch ~/.claude is on
       ansible.builtin.command:
@@ -636,9 +637,70 @@
           would not bring the standard. Switch it to master, then rerun.
         quiet: true
 
+    # Fetch, prove a fast-forward, then merge: everything but the merge runs in
+    # --check too, so a dry run reports what the real run would refuse instead of
+    # skipping a pull and reading green. The fetch names its refspec, so a narrow
+    # remote.origin.fetch cannot leave origin/master stale; in --check it moves
+    # only that remote-tracking ref. `timeout` bounds the play, not the remote
+    # git: Ansible stops waiting and fails the task, a stray fetch may finish.
+    - name: Fetch origin/master into ~/.claude
+      ansible.builtin.command:
+        cmd: git fetch --quiet origin +refs/heads/master:refs/remotes/origin/master
+        chdir: "{{ claude_home }}"
+      environment:
+        GIT_TERMINAL_PROMPT: "0"
+      timeout: "{{ author_fetch_timeout }}"
+      changed_when: false
+      check_mode: false
+
+    - name: Prove ~/.claude can fast-forward to origin/master
+      ansible.builtin.command:
+        cmd: git merge-base --is-ancestor HEAD origin/master
+        chdir: "{{ claude_home }}"
+      register: author_ff
+      changed_when: false
+      failed_when: author_ff.rc not in [0, 1]
+      check_mode: false
+
+    - name: Refuse a clone that has diverged from origin/master
+      ansible.builtin.assert:
+        that: author_ff.rc == 0
+        fail_msg: >-
+          {{ claude_home }} has diverged from origin/master (it holds commits origin has
+          not got). Push or rebase them there, then rerun.
+        quiet: true
+
+    - name: List the paths the fast-forward would write
+      ansible.builtin.command:
+        cmd: git diff --name-only HEAD origin/master
+        chdir: "{{ claude_home }}"
+      register: author_incoming
+      changed_when: false
+      check_mode: false
+
+    # Modified tracked files make the merge refuse; untracked ones too; IGNORED
+    # ones (skills/omarchy, via info/exclude) git overwrites without a word.
+    - name: List the paths that hold local work
+      ansible.builtin.command:
+        cmd: git ls-files --modified --others
+        chdir: "{{ claude_home }}"
+      register: author_local
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse a fast-forward that would overwrite local work
+      ansible.builtin.assert:
+        that: author_clash | length == 0
+        fail_msg: >-
+          origin/master would overwrite local work in {{ claude_home }}:
+          {{ author_clash | join(', ') }}. Commit, move or discard it there, then rerun.
+        quiet: true
+      vars:
+        author_clash: "{{ author_incoming.stdout_lines | intersect(author_local.stdout_lines) }}"
+
     - name: Fast-forward ~/.claude to origin/master
       ansible.builtin.command:
-        cmd: git pull --ff-only
+        cmd: git merge --ff-only origin/master
         chdir: "{{ claude_home }}"
       environment:
         LC_ALL: C

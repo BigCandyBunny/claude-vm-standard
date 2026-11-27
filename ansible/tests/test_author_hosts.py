@@ -18,6 +18,7 @@ import configparser
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -60,16 +61,22 @@ def estate(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run_author_play(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+def run_author_play(
+    tmp_path: Path, *args: str, **extra_vars: object
+) -> subprocess.CompletedProcess[str]:
     """Run the deploy's author-host play against the fixture clone."""
     plays = yaml.safe_load(PLAYBOOK.read_text())
     by_name = {p.get("name"): p for p in plays}
     assert AUTHOR_PLAY in by_name, f"deploy-claude-standard.yml lost: {AUTHOR_PLAY}"
     play = {**by_name[AUTHOR_PLAY], "hosts": "localhost"}
-    play["vars"] = {**play.get("vars", {}), "claude_home": str(tmp_path / "claude")}
+    play["vars"] = {
+        **play.get("vars", {}),
+        "claude_home": str(tmp_path / "claude"),
+        **extra_vars,
+    }
     (tmp_path / "author.yml").write_text(yaml.safe_dump([play]))
     return subprocess.run(
-        ["ansible-playbook", "-i", "localhost,", "-c", "local", "author.yml"],
+        ["ansible-playbook", "-i", "localhost,", "-c", "local", "author.yml", *args],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -125,6 +132,81 @@ def test_a_diverged_clone_fails_loudly(estate: Path) -> None:
     git(estate / "writer", "push", "-q", "origin", "HEAD:master")
     proc = run_author_play(estate)
     assert proc.returncode != 0, proc.stdout
+
+
+def test_check_mode_reports_a_diverged_clone(estate: Path) -> None:
+    # A dry run skipped the pull and read green over a clone that could not move.
+    commit(estate / "claude", "local.md")
+    commit(estate / "writer", "remote.md")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    proc = run_author_play(estate, "--check")
+    assert proc.returncode != 0, proc.stdout
+    assert "diverged" in proc.stdout, proc.stdout
+
+
+def test_check_mode_reports_a_dirty_file_upstream_would_overwrite(estate: Path) -> None:
+    # Ancestry alone passed this; the real merge then refused (adversary, 2026-11-27).
+    commit(estate / "writer", "settings.json")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    git(estate / "claude", "pull", "-q", "--ff-only")
+    (estate / "claude" / "settings.json").write_text("{local}\n")
+    (estate / "writer" / "settings.json").write_text("{upstream}\n")
+    git(estate / "writer", "commit", "-qam", "settings")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    proc = run_author_play(estate, "--check")
+    assert proc.returncode != 0, proc.stdout
+    assert "settings.json" in proc.stdout, proc.stdout
+
+
+def test_an_ignored_local_skill_upstream_adds_is_not_overwritten(estate: Path) -> None:
+    # git merge silently overwrites ignored files: skills/omarchy is in info/exclude.
+    claude = estate / "claude"
+    (claude / ".git" / "info" / "exclude").write_text("/skills/omarchy\n")
+    (claude / "skills" / "omarchy").mkdir(parents=True)
+    (claude / "skills" / "omarchy" / "SKILL.md").write_text("# local\n")
+    (estate / "writer" / "skills" / "omarchy").mkdir(parents=True)
+    commit(estate / "writer", "skills/omarchy/SKILL.md")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    proc = run_author_play(estate)
+    assert proc.returncode != 0, proc.stdout
+    assert "skills/omarchy/SKILL.md" in proc.stdout, proc.stdout
+    assert (claude / "skills" / "omarchy" / "SKILL.md").read_text() == "# local\n"
+
+
+def test_a_narrow_fetch_refspec_still_brings_master(estate: Path) -> None:
+    claude = estate / "claude"
+    git(
+        claude,
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/other:refs/remotes/origin/other",
+    )
+    commit(estate / "writer", "skills.md")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    proc = run_author_play(estate)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (claude / "skills.md").exists()
+
+
+def test_check_mode_moves_nothing(estate: Path) -> None:
+    before = git(estate / "claude", "rev-parse", "HEAD")
+    commit(estate / "writer", "skills.md")
+    git(estate / "writer", "push", "-q", "origin", "HEAD:master")
+    proc = run_author_play(estate, "--check")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert git(estate / "claude", "rev-parse", "HEAD") == before
+
+
+def test_a_hung_fetch_times_out(estate: Path) -> None:
+    claude = estate / "claude"
+    git(claude, "remote", "set-url", "origin", "ssh://hung.invalid/claude-config")
+    # git appends host and command; "; true" swallows them so sleep really hangs.
+    git(claude, "config", "core.sshCommand", "sleep 60; true")
+    started = time.monotonic()
+    proc = run_author_play(estate, author_fetch_timeout=3)
+    assert time.monotonic() - started < 30, "the fetch was not bounded"
+    assert proc.returncode != 0, proc.stdout
+    assert "timed out" in proc.stdout.lower(), proc.stdout
 
 
 def test_a_sleeping_author_host_warns_and_does_not_fail(tmp_path: Path) -> None:
