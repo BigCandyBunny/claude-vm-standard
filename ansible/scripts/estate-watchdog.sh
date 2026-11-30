@@ -145,8 +145,13 @@ VERIFY_MAX_AGE_H="${WATCHDOG_VERIFY_MAX_AGE_H:-192}"
 # preflight.sh; tests/authoring-host-tests.sh fails if the three disagree,
 # because a guard pointed at a machine nobody edits reports green for ever.
 STANDARD_HOSTS="${WATCHDOG_STANDARD_HOSTS:-${GOLDEN_AUTHOR_HOSTS:-bb-laptop,localhost}}"
-# The tree the deploy reads. Exported: the sync check below runs in a child bash.
+# The tree the deploy reads (check_golden_checkout).
 export GOLDEN_SRC="${WATCHDOG_GOLDEN_SRC:-${GOLDEN_SRC:-$HOME/Claude-Workspace/sources/claude-config}}"
+# The branch the deploy pulls (deploy-claude-standard.yml: origin/master).
+GOLDEN_BRANCH="${WATCHDOG_GOLDEN_BRANCH:-master}"
+# The gateway's cron jobs, by name, comma-separated. A job added or retired on
+# vm-225 is a one-line change here, or the check says so the next morning.
+HERMES_CRON_JOBS="${WATCHDOG_HERMES_CRON_JOBS:-Topic news digest,Inbox scan,Insights digest,Estate watchdog,YOLO daily report}"
 # Per-machine by design and therefore permanently dirty: settings.json carries
 # permissions.defaultMode, which the deploy deliberately never ships
 # (verify.yml asserts permissions is null on every VM). Counting it would
@@ -833,6 +838,58 @@ check_standard_current() {
   return 0
 }
 
+# The tree the deploy actually reads. Preflight asserts this too, but only when
+# someone is deploying; between deploys it can drift for weeks unseen.
+#
+# Compared against origin/$GOLDEN_BRANCH by name, never `@{u}`: on 2026-11-27
+# the checkout sat on a branch with no upstream, `@{u}` failed, the count came
+# back empty, and the finding read "[: : integer expression expected" — red, but
+# naming nothing. The branch is asserted first, so that case says what it is.
+check_golden_checkout() {
+  local src="$GOLDEN_SRC" br="${GOLDEN_BRANCH:-master}" head behind dirty
+  git -C "$src" rev-parse --git-dir >/dev/null 2>&1 || { echo "no checkout at $src"; return 1; }
+  # The refspec is named, so a narrowed remote.origin.fetch cannot leave
+  # origin/$br stale and read as current — the deploy's ~/.claude fetch does the same.
+  git -C "$src" fetch --quiet origin "+refs/heads/${br}:refs/remotes/origin/${br}" \
+    || { echo "cannot reach origin"; return 1; }
+  head=$(git -C "$src" symbolic-ref --short -q HEAD)
+  [[ -n "$head" ]] || {
+    echo "detached HEAD at $(git -C "$src" rev-parse --short HEAD), not $br — the deploy would ship that commit"; return 1; }
+  [[ "$head" == "$br" ]] || {
+    echo "on branch $head, not $br — the deploy would ship $head. Fix: git -C $src checkout $br"; return 1; }
+  behind=$(git -C "$src" rev-list --count "HEAD..origin/$br" 2>/dev/null)
+  [[ "$behind" == <-> ]] || { echo "cannot compare HEAD with origin/$br"; return 1; }
+  (( behind == 0 )) || { echo "$behind commit(s) behind origin/$br — the deploy would ship an old standard"; return 1; }
+  dirty=$(git -C "$src" status --porcelain | wc -l | tr -d ' ')
+  (( dirty == 0 )) || { echo "$dirty local change(s) in the read-only checkout"; return 1; }
+  echo "$(git -C "$src" rev-parse --short HEAD), clean"
+}
+
+# Every expected job by name, whole-name match. It was `>= 4` under the label
+# "all 4 cron jobs present" while the store held five, so losing any one passed.
+# An extra job is said but is not a fault: adding one is deliberate, losing one
+# is the outage (a restart onto the wrong HERMES_HOME orphans them all).
+check_hermes_cron_jobs() {
+  local listing n
+  local -a want have missing extra
+  listing=$("${SSH[@]}" "$VM225" \
+    'export HERMES_HOME=/home/leif/projects/hermes; ~/.local/bin/hermes cron list 2>/dev/null') \
+    || { echo "could not list the gateway's cron jobs on vm-225"; return 1; }
+  have=(${(f)"$(print -r -- "$listing" | sed -n 's/^ *Name: *//p' | sed 's/ *$//')"})
+  want=("${(@s:,:)HERMES_CRON_JOBS}")
+  for n in "${want[@]}"; do (( ${have[(Ie)$n]} )) || missing+=("$n"); done
+  for n in "${have[@]}"; do (( ${want[(Ie)$n]} )) || extra+=("$n"); done
+  if (( ${#missing} )); then
+    echo "missing: ${(j:, :)missing} (${#have} job(s) in the gateway store)"
+    return 1
+  fi
+  if (( ${#extra} )); then
+    echo "${#want} of ${#want} present · also: ${(j:, :)extra}"
+  else
+    echo "${#want} of ${#want} present"
+  fi
+}
+
 # --- the weekly fleet verify -----------------------------------------------
 #
 # scripts/vm-verify.sh runs verify.yml every Monday under launchd and leaves one
@@ -1209,16 +1266,7 @@ run_checks() {
     check "no unpushed standard on $h" check_standard_pushed "$h"
     check "standard current on $h" check_standard_current "$h"
   done
-  # The tree the deploy actually reads. Preflight asserts this too, but only
-  # when someone is deploying; between deploys it can drift for weeks unseen.
-  check "golden checkout in sync" bash -c '
-    src="$GOLDEN_SRC"
-    cd "$src" 2>/dev/null || { echo "no checkout at $src"; exit 1; }
-    git fetch --quiet origin || { echo "cannot reach origin"; exit 1; }
-    behind=$(git rev-list --count HEAD..@{u}); dirty=$(git status --porcelain | wc -l | tr -d " ")
-    [ "$behind" -eq 0 ] || { echo "$behind commit(s) behind origin — the deploy would ship an old standard"; exit 1; }
-    [ "$dirty" -eq 0 ] || { echo "$dirty local change(s) in the read-only checkout"; exit 1; }
-    echo "$(git rev-parse --short HEAD), clean"'
+  check "golden checkout in sync" check_golden_checkout
 
   print -r -- ""
   print -r -- "## justresults.no — analytics"
@@ -1303,10 +1351,7 @@ run_checks() {
   # The regression that took Telegram down: a restart silently repoints this.
   check "gateway HERMES_HOME is the real one" "${SSH[@]}" "$VM225" \
     'grep -q "HERMES_HOME=/home/leif/projects/hermes" ~/.config/systemd/user/hermes-gateway.service'
-  check "all 4 cron jobs present" "${SSH[@]}" "$VM225" \
-    'export HERMES_HOME=/home/leif/projects/hermes
-     n=$(~/.local/bin/hermes cron list 2>/dev/null | grep -c "Name:")
-     [ "$n" -ge 4 ] || { echo "only $n job(s) in the gateway store"; exit 1; }'
+  check "hermes cron jobs present" check_hermes_cron_jobs
   # The 2026-08-11 outage: a gateway restart moved the process onto
   # hermes-agent-next/venv, which had no python-telegram-bot, so the adapter
   # never loaded. Every job still recorded last_status: ok -- they ran fine, the

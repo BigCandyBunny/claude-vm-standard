@@ -45,6 +45,7 @@ test:
 	ansible/tests/watchdog-catchup-tests.sh
 	ansible/tests/aios-backup-pull-tests.sh
 	ansible/tests/watchdog-digest-tests.sh
+	ansible/tests/watchdog-golden-cron-tests.sh
 
 deps:
 	cd ansible && ansible-galaxy collection install -r requirements.yml
