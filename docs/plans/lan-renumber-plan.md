@@ -178,25 +178,25 @@ uses it. A failed step rolls back by removing what was added.
   - a TrueNAS config export.
 - Preflight ALL PASS.
 
-### Phase 1: router and storage get `<new>` beside `<old>` (Leif, in the UIs)
+### Phase 1: router and storage accept `<new>` (Leif, in the UIs). DONE 2026-12-05
 
+As carried out, simpler than first planned:
 - **OPNsense:**
-  - Add the virtual IP (IP alias) `<new>.1/24` on LAN. Unbound listens on all interfaces, so it
-    answers there with no change.
-  - Add an alias `LAN_BOTH` = `<old>/24`, `<new>/24`, and point the source of the three LAN rules
-    at it instead of `LAN net`. `LAN net` is only the primary subnet, so without this a host that
-    has moved would lose DNS and Internet.
-  - Point the DNS rule's destination at *This Firewall* rather than the LAN address, so that
-    `<new>.1` serves DNS too.
-  - Outbound NAT: switch to hybrid and add one rule for `<new>/24` on WAN. Whether automatic mode
-    covers a virtual-IP subnet is UNVERIFIED, and the rule is harmless if it already does.
-  - DHCP and the Unbound overrides stay as they are for now.
-- **TrueNAS:**
-  - add `<new>.108` as an alias;
-  - add `<new>.11` and `<new>.15` to the NFS share's allowed clients, beside the old two.
-- **The iLO** gets nothing new yet. It moves in phase 3, using its own UI.
-- **Verify:** give bb a temporary second address. From there, `<new>.1` must answer ping and DNS,
-  an Internet fetch must work with `<new>` as the source, and `<new>.108` must answer.
+  - virtual IP (IP Alias) `<new>.1/24` on LAN;
+  - **one added LAN rule**: pass, source `<new>.0/24`, destination any, described
+    "renumber: new subnet (remove in phase 4)". The three existing rules are untouched. Because the
+    "block internal" rule passes everything in practice (§3.1), this gives `<new>` the same access
+    as `<old>`, so the planned `LAN_BOTH` alias and the rule edits were not needed.
+  - **no Source NAT rule.** Automatic outbound NAT already covers the VIP subnet (measured below).
+    OPNsense calls Outbound NAT "Source NAT" in this version.
+- **TrueNAS:** one network `<new>.0/24` added to the `proxmox_backup` NFS share, beside the existing
+  entries. **No alias**: this TrueNAS version's interface form has no alias field. TrueNAS moves in
+  one step in phase 3 instead (below).
+- **Verified from bb** (temporary `<new>.15/24` on `en0`; macOS needs the word `netmask`):
+  - ping `<new>.1`: 3/3, about 0.5 ms;
+  - DNS via `<new>.1`: overrides and external names resolve;
+  - Internet from `<new>.15`: HTTP 200;
+  - PVE's `proxmox_backup` storage still active after the NFS edit.
 
 ### Phase 2: every host gets a second address
 
@@ -214,7 +214,10 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
 2. Per host:
    - the gateway becomes `<new>.1`, and DNS becomes `<new>.1` (§3.4);
    - per-host edits, using the §3.3 table;
-   - on PVE: `ipconfig0` and `nameserver` for VMs with cloud-init, and `storage.cfg` → `<new>.108`.
+   - on PVE: `ipconfig0` and `nameserver` for VMs with cloud-init.
+   - **TrueNAS moves once PVE and bb have `<new>`:** Leif changes its single address to
+     `<new>.108` in the UI. *Test Changes* rolls back after 60 s unless confirmed. Then PVE's
+     `storage.cfg` → `<new>.108`, and `pvesm status` must show `proxmox_backup` active.
 3. On OPNsense, the 16 Unbound overrides move to `<new>` (there are no fixed DHCP leases). The iLO
    moves to `<new>.119` in its own UI; check it answers before going on. The laptop's fixed `.16`
    is changed by hand on the laptop.
@@ -231,9 +234,9 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
 - **Netplan and PVE:** drop the old address on every host.
 - **OPNsense:**
   - the LAN primary becomes `<new>.1/24`, and the virtual IP is removed;
-  - the three rules go back to `LAN net`, and the `LAN_BOTH` alias and the hybrid NAT rule go;
+  - delete the "renumber: new subnet" rule (the three original rules then cover `<new>` as `LAN net`);
   - the DHCP range becomes `<new>.120–.199`.
-- **TrueNAS:** drop the old address and the two old NFS client entries.
+- **TrueNAS:** drop the old NFS client entries (its address already moved in phase 3).
 - **bb:** drop `.15` on `<old>`.
 
 ### Phase 5: proof
@@ -246,8 +249,6 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
 
 ## 5. Unverified
 
-- Whether automatic outbound NAT covers a virtual-IP subnet. The phase 1 hybrid rule makes this
-  moot.
 - Whether jesse needs its `.167` DHCP lease.
 
 ## 6. Answered (Leif, 2026-12-05)
