@@ -216,37 +216,58 @@ As carried out, simpler than first planned:
   default route stays on `<old>` (Leif, `sudo networksetup`). Until then the `ifconfig` alias from
   phase 1 serves, and a reboot loses it.
 
-### Phase 3: switch, one host at a time
+### Phase 3: switch. DONE 2026-12-05 except the laptop, the repos and one DNS entry
 
-1. On bb, `mv ~/.config/lan-prefix.new ~/.config/lan-prefix`. From then on the inventory, tofu
-   and the scripts resolve `<new>`.
-2. Per host:
-   - the gateway becomes `<new>.1`, and DNS becomes `<new>.1` (§3.4);
-   - per-host edits, using the §3.3 table;
-   - on PVE: `ipconfig0` and `nameserver` for VMs with cloud-init.
-   - **TrueNAS moves once PVE and bb have `<new>`:** Leif changes its single address to
-     `<new>.108` in the UI. *Test Changes* rolls back after 60 s unless confirmed. Then PVE's
-     `storage.cfg` → `<new>.108`, and `pvesm status` must show `proxmox_backup` active.
-3. On OPNsense, the 16 Unbound overrides move to `<new>` (there are no fixed DHCP leases). The iLO
-   moves to `<new>.119` in its own UI; check it answers before going on. The laptop's fixed `.16`
-   is changed by hand on the laptop.
-4. Update the private repos (§3.5), one replace commit each, plus claude-config's SSH config.
-   bb's `known_hosts` gets new entries as hosts are reached; prune the old ones afterwards.
-5. **Verify after each host:**
-   - preflight;
-   - `verify.yml` for that host;
-   - the host's own service check (n8n, Hermes digest, jesse, the trade-flow DB, the NFS backup
-     job).
+- **bb's prefix:** `~/.config/lan-prefix` now holds `<new>`; `<old>` is kept in
+  `~/.config/lan-prefix.old` (both mode 600). `LAN_PREFIX` was also set in launchd (`launchctl
+  setenv`, origin unknown) and beat the file, so it was switched too.
+- **VMs:** `ansible/renumber-switch.yml`, dvlp first, then prod one at a time. It writes one
+  complete `/etc/netplan/10-lan.yaml` (rendered from the merged config), moves the old files to
+  `/root/netplan-pre-renumber/` and turns off cloud-init's network rendering. A drop-in could not do
+  it: netplan concatenates `routes` and `nameservers` across files. Each host passed route, DNS,
+  HTTPS and SSH-on-`<new>` checks before its 180 s rollback was disarmed; before/after service
+  states matched. A dry render caught vm-224's merged `match` holding `name: eth0` beside the MAC,
+  which would not match before `set-name`; the play now matches by MAC alone. vm-224's DHCP keeps
+  its address but no longer adds a route or DNS.
+- **Per-host edits:**
+  - vm-222: six ufw rules copied for `<new>.0/24` (the `<old>` ones stay until phase 4).
+  - vm-225: ufw 8790 from `<new>.15` added; the Hermes shim's `COCKPIT_SHIM_HOST` moved to
+    `<new>.25` (it binds one address). Unit backup `*.pre-renumber`.
+  - vm-423: JupyterLab `--ip` moved to `<new>.23`.
+  - **redis needed nothing.** The §3.3 hits on vm-222 and vm-224 are line 69 of redis's stock
+    example comment, which happens to use the same prefix.
+- **PVE:** gateway and `/etc/resolv.conf` on `<new>.1` (180 s rollback, backups
+  `/root/*.pre-phase3`); cloud-init `ipconfig0`/`nameserver` for 225 and 423, `nameserver` for
+  template 8003. `/etc/hosts` still maps `pve` to `<old>.11`: change it in phase 4.
+- **TrueNAS:** on `<new>.108`, gateway and DNS `<new>.1`. Lessons:
+  - **Never during the 21:00 vzdump.** It ran to 22:21, not 22:09 as the night before. The first
+    move hung VM 421's final write on the old mount; moving back let the job finish (OK, 12 VMs).
+  - A static route `<new>.0/24 via <new>.1` on TrueNAS made the change fail; deleted. NFS
+    *Bind IP Addresses* held the old address; cleared.
+  - PVE `storage.cfg` → `<new>.108` by direct edit (`pvesm set` refuses to change `server`), stale
+    mount lazily unmounted; `proxmox_backup` active, 778 dump files listed, write test OK.
+- **OPNsense:** 15 of 16 overrides on `<new>`. `router` returned `<new>.1`, `<old>.1` and a public
+  address: delete the old entry (Leif).
+- **iLO:** on `<new>.119`, reachable.
+- **bb:** Ethernet manual `<new>.15`, router and DNS `<new>.1`; `<old>.15` as an `ifconfig` alias
+  until phase 4. Preflight 22/22 PASS.
+- **Open:**
+  - the laptop's fixed `.16` (Leif, later); Wi-Fi DHCP works meanwhile;
+  - private repos and SSH configs (§3.5);
+  - the cockpit's `COCKPIT_AGENT_URL` points at vm-428:8443 over the tailnet, where nothing
+    listens and there is no serve config. Not caused by the move; UNVERIFIED whether it ever worked.
 
 ### Phase 4: remove `<old>`
 
-- **Netplan and PVE:** drop the old address on every host.
+- **VMs:** drop `<old>.N/24` from `/etc/netplan/10-lan.yaml`; delete the `<old>` ufw rules on
+  vm-222 (6) and vm-225 (1).
+- **PVE:** drop the second `address` line from `vmbr0`; `/etc/hosts` → `<new>.11`.
 - **OPNsense:**
   - the LAN primary becomes `<new>.1/24`, and the virtual IP is removed;
   - delete the "renumber: new subnet" rule (the three original rules then cover `<new>` as `LAN net`);
   - the DHCP range becomes `<new>.120–.199`.
-- **TrueNAS:** drop the old NFS client entries (its address already moved in phase 3).
-- **bb:** drop `.15` on `<old>`.
+- **TrueNAS:** drop the old NFS client entries.
+- **bb:** drop the `<old>.15` alias (or reboot).
 
 ### Phase 5: proof
 
