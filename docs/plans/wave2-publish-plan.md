@@ -241,3 +241,5 @@ is committed.
   and predictive-failure-agent#2, all merged. Their history keeps the old prefix until the LAN
   is renumbered. Anonymous shallow clones of all 19 public repos: 0 address lines in current
   files.
+- **Note:** every PR before the swap, including those named above (claude-vm-standard#92 etc.),
+  now lives in the private `<name>-archive` repo. The new repos number PRs from #1.
