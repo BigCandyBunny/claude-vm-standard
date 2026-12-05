@@ -1,0 +1,134 @@
+---
+# LAN renumbering, phase 2 (docs/plans/lan-renumber-plan.md): give each VM its
+# <new> address beside the old one. Nothing is removed and the gateway, DNS and
+# every service stay on <old>.
+#
+# The address goes in its own drop-in, /etc/netplan/60-renumber.yaml, which
+# netplan merges into the interface cloud-init configured. cloud-init's file is
+# never edited, so phase 4 or a rollback is one file deletion.
+#
+# Safety: before `netplan apply` a transient systemd timer is armed that, after
+# 180 s, deletes the drop-in and reapplies. It is disarmed only once bb reaches
+# the host on <new>:22. bb therefore needs an address on <new> itself (phase 1
+# gave it a temporary alias).
+#
+# Run:  cd ansible && ansible-playbook renumber-add.yml --limit vm-428
+#       then --limit dvlp, then prod one host at a time.
+#
+# The new prefix is read from ~/.config/lan-prefix.new and never written into
+# this repo. Pipe the output through a mask: it prints addresses.
+- name: Add the <new> address beside the old one
+  hosts: claude_vms
+  serial: 1
+  become: true
+  gather_facts: true
+
+  vars:
+    new_prefix: "{{ lookup('file', lookup('env', 'HOME') ~ '/.config/lan-prefix.new') | trim }}"
+    octet: "{{ ansible_host.split('.')[-1] }}"
+    old_addr: "{{ ansible_host }}"
+    new_addr: "{{ new_prefix }}.{{ octet }}"
+    iface: "{{ ansible_default_ipv4.interface }}"
+    dropin: /etc/netplan/60-renumber.yaml
+    rollback_unit: renumber-rollback
+    rollback_after: 180
+
+  tasks:
+    - name: The new prefix is three octets, private, and not the old one
+      ansible.builtin.assert:
+        that:
+          - new_prefix is match('^10\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - not old_addr.startswith(new_prefix ~ '.')
+          - ansible_default_ipv4.address == old_addr
+        fail_msg: "Prefix file or inventory is not what phase 2 expects; stop."
+
+    - name: Write the drop-in
+      ansible.builtin.copy:
+        dest: "{{ dropin }}"
+        mode: "0600"
+        owner: root
+        group: root
+        content: |
+          # LAN renumbering phase 2: the <new> address beside the old one.
+          # Removed in phase 4. See claude-vm-standard docs/plans/lan-renumber-plan.md.
+          network:
+            version: 2
+            ethernets:
+              {{ iface }}:
+                addresses: [{{ new_addr }}/24]
+      register: dropin_written
+
+    - name: Validate, and check netplan merges both addresses
+      block:
+        - name: Run netplan generate
+          ansible.builtin.command: netplan generate
+          changed_when: false
+
+        - name: Read the merged addresses
+          ansible.builtin.command: netplan get ethernets.{{ iface }}.addresses
+          register: merged
+          changed_when: false
+
+        - name: Both addresses are in the merged config
+          ansible.builtin.assert:
+            that:
+              - (new_addr ~ '/24') in merged.stdout
+              - old_addr in merged.stdout
+            fail_msg: "netplan did not merge the drop-in as expected: {{ merged.stdout }}"
+      rescue:
+        - name: Remove the drop-in again
+          ansible.builtin.file:
+            path: "{{ dropin }}"
+            state: absent
+
+        - name: Regenerate without it
+          ansible.builtin.command: netplan generate
+          changed_when: false
+
+        - name: Stop this host
+          ansible.builtin.fail:
+            msg: "Drop-in removed; nothing was applied."
+
+    - name: Apply under a rollback timer
+      when: dropin_written.changed or new_addr not in ansible_all_ipv4_addresses
+      block:
+        - name: Clear any timer left from an earlier run
+          ansible.builtin.command: systemctl stop {{ rollback_unit }}.timer
+          failed_when: false
+          changed_when: false
+
+        - name: Arm the rollback
+          ansible.builtin.command: >-
+            systemd-run --unit={{ rollback_unit }} --on-active={{ rollback_after }}
+            /bin/sh -c 'rm -f {{ dropin }}; netplan apply'
+          changed_when: true
+
+        - name: Run netplan apply
+          ansible.builtin.command: netplan apply
+          async: 60
+          poll: 5
+          changed_when: true
+
+        - name: The control node reaches the host on the new address
+          ansible.builtin.wait_for:
+            host: "{{ new_addr }}"
+            port: 22
+            timeout: 60
+          delegate_to: localhost
+          become: false
+
+        - name: Disarm the rollback
+          ansible.builtin.command: systemctl stop {{ rollback_unit }}.timer
+          changed_when: true
+
+    - name: Re-read the addresses
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: The host holds both addresses and the old default route
+      ansible.builtin.assert:
+        that:
+          - new_addr in ansible_all_ipv4_addresses
+          - old_addr in ansible_all_ipv4_addresses
+          - ansible_default_ipv4.address == old_addr
+        fail_msg: "Address state is not old+new with the old default route."

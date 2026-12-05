@@ -198,14 +198,23 @@ As carried out, simpler than first planned:
   - Internet from `<new>.15`: HTTP 200;
   - PVE's `proxmox_backup` storage still active after the NFS edit.
 
-### Phase 2: every host gets a second address
+### Phase 2: every host gets a second address. VMs and PVE DONE 2026-12-05
 
-One Ansible play, run first on dvlp (4xx), then prod one host at a time.
-- **On each VM:** netplan lists both addresses. The gateway stays `<old>.1`.
-- **On PVE:** add `<new>.11` to `vmbr0`; edit cloud-init `ipconfig0` on 423 and 225 only in
-  phase 3.
-- **On bb:** add `<new>.15` to the Ethernet service.
-- **Verify:** each host answers on `<new>.N` from bb, and nothing else changed (preflight).
+- **VMs:** `ansible/renumber-add.yml`, run on vm-428, then the rest of dvlp, then prod one host at a time.
+  It writes the drop-in `/etc/netplan/60-renumber.yaml` (only `<new>.N/24`), which netplan merges
+  into cloud-init's config. cloud-init's file is untouched, so phase 4 deletes the drop-in. A 180 s
+  systemd timer would have removed the drop-in unless bb reached `<new>.N:22`; it never fired.
+  - Every VM: both addresses, gateway still `<old>.1`, rerun is a no-op (vm-428: `changed=0`).
+  - Before/after on prod matched: containers (vm-229 8/10, vm-224 3/3, vm-225 1/5,
+    vm-230 4/5), timers, redis, ufw active, Tailscale, user units, n8n `/healthz` 200.
+  - Failed units that predate the change: vm-224 `postgresql@16-main`, vm-222 one unit.
+- **PVE:** a second `address <new>.11/24` line in the `vmbr0` stanza, `ifreload -a`, under a 180 s
+  timer that would have restored `/root/interfaces.pre-renumber`. Verified on `<new>.11`: SSH, 8006,
+  `proxmox_backup` active, VMs behind the bridge reachable. Cloud-init `ipconfig0` on 423 and 225
+  changes only in phase 3.
+- **bb:** a second network service on the Ethernet port with `<new>.15/24` and no router, so the
+  default route stays on `<old>` (Leif, `sudo networksetup`). Until then the `ifconfig` alias from
+  phase 1 serves, and a reboot loses it.
 
 ### Phase 3: switch, one host at a time
 
