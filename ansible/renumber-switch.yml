@@ -1,0 +1,197 @@
+---
+# LAN renumbering, phase 3 (docs/plans/lan-renumber-plan.md): switch a VM to the
+# new subnet. Gateway and DNS become <new>.1; the old address stays as a second
+# address until phase 4.
+#
+# netplan concatenates lists (routes, nameservers) across files, so a drop-in
+# cannot replace the old gateway. This play therefore writes one complete file,
+# /etc/netplan/10-lan.yaml, rendered from the host's merged config (interface,
+# MAC match, set-name, dhcp4, search domains are kept). Every other netplan file
+# moves to /root/netplan-pre-renumber/, and cloud-init's network rendering is
+# switched off so it cannot write the old config back on a later boot.
+#
+# Safety: a transient systemd timer restores the old files after 180 s unless
+# the host routes through <new>.1, resolves a name through it, fetches over
+# HTTPS, and the control node reaches it on <new>:22.
+#
+# Prefixes: ~/.config/lan-prefix is the new one after phase 3 step 1, and
+# ~/.config/lan-prefix.old the old one. Neither is written into this repo.
+# Pipe the output through a mask: it prints addresses.
+#
+# Run:  cd ansible && ansible-playbook renumber-switch.yml --limit vm-428
+- name: Switch gateway and DNS to the new subnet
+  hosts: claude_vms
+  serial: 1
+  become: true
+  gather_facts: true
+
+  vars:
+    new_prefix: "{{ lookup('file', lookup('env', 'HOME') ~ '/.config/lan-prefix') | trim }}"
+    old_prefix: "{{ lookup('file', lookup('env', 'HOME') ~ '/.config/lan-prefix.old') | trim }}"
+    octet: "{{ inventory_hostname[-2:] | int }}"
+    new_addr: "{{ new_prefix }}.{{ octet }}"
+    old_addr: "{{ old_prefix }}.{{ octet }}"
+    new_gw: "{{ new_prefix }}.1"
+    iface: "{{ ansible_default_ipv4.interface }}"
+    lan_file: /etc/netplan/10-lan.yaml
+    backup_dir: /root/netplan-pre-renumber
+    cloud_off: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+    rollback_unit: renumber-rollback
+    rollback_after: 180
+
+  tasks:
+    - name: Prefixes are sane and the host is in the phase 2 state
+      ansible.builtin.assert:
+        that:
+          - new_prefix is match('^10\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - old_prefix is match('^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - new_prefix != old_prefix
+          - new_addr in ansible_all_ipv4_addresses
+          - old_addr in ansible_all_ipv4_addresses
+        fail_msg: "Not in the phase 2 state (both addresses) or prefix files wrong; stop."
+
+    - name: Already switched?
+      ansible.builtin.stat:
+        path: "{{ lan_file }}"
+      register: lan_stat
+
+    - name: Switch
+      when: not lan_stat.stat.exists
+      block:
+        - name: Read the merged netplan config of the interface
+          ansible.builtin.command: netplan get ethernets.{{ iface }}
+          register: merged_raw
+          changed_when: false
+
+        - name: Parse it
+          ansible.builtin.set_fact:
+            cur_if: "{{ merged_raw.stdout | from_yaml }}"
+
+        - name: Build the new interface config
+          ansible.builtin.set_fact:
+            new_if: >-
+              {{ cur_if
+                 | combine({'addresses': [new_addr ~ '/24', old_addr ~ '/24'],
+                            'routes': [{'to': 'default', 'via': new_gw}],
+                            'nameservers': {'addresses': [new_gw]}})
+                 | combine({'nameservers': {'search': cur_if.nameservers.search}}
+                           if (cur_if.nameservers | default({})).search is defined else {}, recursive=true)
+                 | combine({'dhcp4-overrides': {'use-routes': false, 'use-dns': false}}
+                           if cur_if.dhcp4 | default(false) | bool else {})
+                 | combine({'match': {'macaddress': cur_if.match.macaddress}}
+                           if (cur_if.match | default({})).macaddress is defined else {}) }}
+
+        - name: Collect the existing netplan files
+          ansible.builtin.find:
+            paths: /etc/netplan
+            patterns: "*.yaml,*.yml"
+          register: old_files
+
+        - name: Back them up
+          ansible.builtin.shell: |
+            set -e
+            mkdir -p {{ backup_dir }}
+            chmod 700 {{ backup_dir }}
+            cp -p /etc/netplan/*.yaml {{ backup_dir }}/
+          changed_when: true
+
+        - name: Write the rollback script
+          ansible.builtin.copy:
+            dest: "{{ backup_dir }}/rollback.sh"
+            mode: "0700"
+            content: |
+              #!/bin/sh
+              # Restore the pre-phase-3 netplan state.
+              rm -f {{ lan_file }} {{ cloud_off }}
+              cp -p {{ backup_dir }}/*.yaml /etc/netplan/
+              netplan apply
+
+        - name: Write the complete LAN config
+          ansible.builtin.copy:
+            dest: "{{ lan_file }}"
+            mode: "0600"
+            owner: root
+            group: root
+            content: |
+              # The LAN config, owned by claude-vm-standard (docs/plans/lan-renumber-plan.md).
+              # Phase 4 removes the old address. cloud-init's network rendering is off ({{ cloud_off }}).
+              {{ {'network': {'version': 2, 'ethernets': {iface: new_if}}} | to_nice_yaml(indent=2) }}
+
+        - name: Move the other files out
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ old_files.files }}"
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Turn off cloud-init network rendering
+          ansible.builtin.copy:
+            dest: "{{ cloud_off }}"
+            mode: "0644"
+            content: "network: {config: disabled}\n"
+
+        - name: Validate
+          ansible.builtin.command: netplan generate
+          changed_when: false
+
+        - name: Clear any timer left from an earlier run
+          ansible.builtin.command: systemctl stop {{ rollback_unit }}.timer
+          failed_when: false
+          changed_when: false
+
+        - name: Arm the rollback
+          ansible.builtin.command: >-
+            systemd-run --unit={{ rollback_unit }} --on-active={{ rollback_after }}
+            {{ backup_dir }}/rollback.sh
+          changed_when: true
+
+        - name: Run netplan apply
+          ansible.builtin.command: netplan apply
+          async: 60
+          poll: 5
+          changed_when: true
+
+        - name: Default route is via the new gateway
+          ansible.builtin.command: ip -4 route show default
+          register: route
+          changed_when: false
+          failed_when: route.stdout_lines | length != 1 or ('via ' ~ new_gw ~ ' ') not in route.stdout
+
+        - name: Names resolve through the new gateway
+          ansible.builtin.command: resolvectl query --legend=no github.com
+          register: dns
+          changed_when: false
+          retries: 3
+          delay: 3
+          until: dns.rc == 0
+
+        - name: HTTPS works through the new gateway
+          ansible.builtin.command: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://github.com
+          register: https
+          changed_when: false
+          failed_when: https.stdout not in ['200', '301', '302']
+
+        - name: The control node reaches the host on the new address
+          ansible.builtin.wait_for:
+            host: "{{ new_addr }}"
+            port: 22
+            timeout: 30
+          delegate_to: localhost
+          become: false
+
+        - name: Disarm the rollback
+          ansible.builtin.command: systemctl stop {{ rollback_unit }}.timer
+          changed_when: true
+
+    - name: Re-read the network facts
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Both addresses, default route on the new gateway
+      ansible.builtin.assert:
+        that:
+          - new_addr in ansible_all_ipv4_addresses
+          - old_addr in ansible_all_ipv4_addresses
+          - ansible_default_ipv4.gateway == new_gw
+        fail_msg: "Not in the phase 3 state."
