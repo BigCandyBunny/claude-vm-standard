@@ -18,7 +18,7 @@
 # An assert can name that drift every run, forever, and never end it. Where a tool
 # has no other owner, Ansible takes ownership — which means installing and pinning.
 #
-# The reference host was 192.0.2.31 ("infer"), decommissioned in this same work.
+# The reference host was <lan>.31 ("infer"), decommissioned in this same work.
 # files/zshrc.standard is the only copy of its configuration; see the commit that
 # added it for the derivation.
 #
@@ -50,10 +50,10 @@
     micro_version: "2.0.13"
     # The control node's address and the account it actually has. The VMs log in
     # as `leif`; bb is macOS, where the account is `leifnaess`, so a bare
-    # `ssh 192.0.2.15` from a VM offers a user that does not exist there.
+    # `ssh <lan>.15` from a VM offers a user that does not exist there.
     # Declared here and in verify.yml; tests/shell-negative-tests.sh fails if the
     # two ever disagree, same as the version pins above.
-    control_node_host: "192.0.2.15"
+    control_node_host: "{{ lan_prefix }}.15"
     control_node_user: "leifnaess"
     control_node_aliases: "bb,bb.jrc,bb.justresults.no"
     # Overridable so the negative tests can point the whole play at a fixture,
@@ -83,7 +83,7 @@
           - item.stat.size > 0
         fail_msg: >-
           Missing or empty ansible/files/{{ item.item }}. These artefacts were captured
-          from 192.0.2.31 before it was decommissioned and are the only copy of the
+          from <lan>.31 before it was decommissioned and are the only copy of the
           shell standard. Restore them from git rather than regenerating by hand.
       loop: "{{ artefacts.results }}"
       loop_control:
@@ -191,7 +191,7 @@
         # `Match final`, not `Host`, and at the top of the file. Both halves are
         # load-bearing and tests/shell-negative-tests.sh pins each:
         #
-        #   - `Host 192.0.2.15` fires only when that literal string is typed.
+        #   - `Host <lan>.15` fires only when that literal string is typed.
         #     vm-420 already carries an alias (`macmini-tunnel`) whose HostName is
         #     the control node, and a Host block would not cover it, nor `ssh bb`.
         #   - `final` forces ssh's second config pass, which is the only point at

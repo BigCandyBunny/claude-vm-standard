@@ -228,7 +228,7 @@ playbook, then the suites that need no fleet — 318 checks in all:
 | `preflight-negative-tests.sh` | preflight itself: a preflight that cannot fail is decoration |
 | `tradeflow-bars-tests.sh` | the nightly's delta, and a count that goes backwards |
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
-| `env-file-tests.sh` | the control node's `.env`: the loader, the loud check, and one name per value |
+| `env-file-tests.sh` | the control node's `.env` and LAN prefix: the loader, the loud checks, one name per value, and no `192.168` address outside `docs/` |
 | `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
 | `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
 | `watchdog-digest-tests.sh` | the Hermes side of the watchdog: yesterday's report is stale, this morning's is not |
@@ -275,6 +275,7 @@ been relying on that, and `ansible-lint` — which runs in its own environment �
   `house/git.md` § GitHub access; this repo **verifies** credentials, it never provisions them.
 
 - `.env` at the repo root: `cp .env.example .env`. See *The control node's `.env`* below.
+- `~/.config/lan-prefix`: the LAN's first three octets, one line, mode 600. See *The LAN prefix* below.
 
 On each VM: `python3 >= 3.11` (guard.py needs `tomllib`), `jq`, `git`, `rsync`, `ruff`, `pyright`.
 The playbook asserts these and fails loudly rather than installing a standard that cannot run.
@@ -312,7 +313,7 @@ and two divergent `starship.toml`. An assert can name that drift on every run, f
 end it. Where a tool has no other owner, Ansible takes ownership — which means installing and
 pinning.
 
-The source of `~/.zshrc` was `192.0.2.31` ("infer"), decommissioned in the same work; the repo now
+The source of `~/.zshrc` was `<lan>.31` ("infer"), decommissioned in the same work; the repo now
 holds the only copy. It is that host's file minus the duplicated `starship init` and its three
 redundant PATH exports (`~/.zprofile` owns PATH), with two lines guarded: `~/.local/bin/env` and the
 `uvx` completion are absent on the appliance hosts — `.26` (NFS), `.29` (docker/cloudflared) and
@@ -324,19 +325,19 @@ interactive shell there. Since 2026-10-21 a third guarded line sources gcloud's 
 `tmux` is deliberately out of scope, as is the MacMini control node: the play targets `linux_vms`.
 
 **It also owns one block of `~/.ssh/config`: the account to use for the control node.** The VMs log
-in as `leif`; `bb` is macOS, where the account is `leifnaess`. So `ssh 192.0.2.15` from a VM
+in as `leif`; `bb` is macOS, where the account is `leifnaess`. So `ssh <lan>.15` from a VM
 offered a user that does not exist there and failed at authentication — measured on `.28`, `.29` and
 `.20` before this landed, and `.29`/`.28` had no `~/.ssh/config` at all. The block is written at the
 top of the file, and it is a `Match final`, not a `Host`:
 
 ```
 # BEGIN ANSIBLE MANAGED BLOCK: control node account
-Match final host 192.0.2.15,bb,bb.jrc,bb.justresults.no
+Match final host <lan>.15,bb,bb.jrc,bb.justresults.no
   User leifnaess
 # END ANSIBLE MANAGED BLOCK: control node account
 ```
 
-- `Host 192.0.2.15` would fire only when that literal string is typed. `final` forces ssh's second
+- `Host <lan>.15` would fire only when that literal string is typed. `final` forces ssh's second
   config pass, which is the only point at which `HostName` substitution has happened — so an alias
   pointing at the control node is covered too. `vm-420` already has one (`macmini-tunnel`).
 - **First-obtained-value wins in `ssh_config`**, which is why the block goes at BOF. Below an
@@ -988,6 +989,26 @@ for interactive `ansible-playbook`. Precedence everywhere: the script's own over
 Every consumer keeps a default, so a missing `.env` is a green run on the defaults. That is why
 the loader is quiet and the *check* is loud: `preflight.sh env` and the watchdog's
 `control-node .env` line fail when the file is missing or its keys differ from `.env.example`.
+
+### The LAN prefix
+
+This repo is public; the LAN's first three octets are not. They live in `~/.config/lan-prefix` on bb,
+beside `~/.config/pve-token`, and proxmox-estate reads the same file. Written `<lan>` in this README.
+The last octet stays in the code, because it is the estate's convention: a VMID's last two digits are
+the host octet (vm-428 is `<lan>.28`, the control node `<lan>.15`, the PVE node `<lan>.11`).
+
+| Reader | How |
+| --- | --- |
+| `inventory/proxmox_tag.py` | `LAN_PREFIX`, else the file: the convention address and the endpoint default |
+| playbooks (`control_node_host`) | `group_vars/all.yml`: `LAN_PREFIX`, else the file, looked up on the controller |
+| the scripts' host defaults | `load_env` exports `LAN_PREFIX` from the file |
+
+**Unlike every `.env` key, the prefix has no tracked default**, because the default would be the
+real prefix. A missing or malformed prefix makes the inventory exit non-zero and the playbooks fail
+to template it (the message names the file), and it turns preflight's and the watchdog's `LAN prefix` line red. The check never
+prints the value. Tests run under `192.0.2` (RFC 5737). `WATCHDOG_CLAUDE_HOSTS` and
+`PROXMOX_VE_ENDPOINT` may stay empty in `.env`; their defaults are built from the prefix, so a
+renumbered LAN means editing that one file.
 
 ```
 ansible/scripts/preflight.sh                  # all groups

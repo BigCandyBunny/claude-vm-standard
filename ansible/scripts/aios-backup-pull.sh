@@ -15,7 +15,10 @@
 
 set -u
 
-SRC_HOST="${AIOS_BACKUP_SRC:-leif@192.0.2.28}"
+# The LAN prefix comes from load_env (~/.config/lan-prefix): no address in code.
+. "${0:A:h}/load-env.sh"
+load_env
+SRC_HOST="${AIOS_BACKUP_SRC:-leif@${LAN_PREFIX:-}.28}"
 SRC_DIR="backups/aios/"
 DEST="${AIOS_BACKUP_DEST:-$HOME/backups/aios-vm428}"
 MAX_AGE_HOURS="${AIOS_BACKUP_MAX_AGE_HOURS:-36}"
@@ -32,6 +35,12 @@ fail() {
   notify "$1" "aios backup pull FAILED"
   exit 1
 }
+
+# Without a prefix the wait below would spend 300 s on "leif@.28" and say only
+# that nothing answered. Through fail(), so it logs and notifies like any other.
+if [[ -z "${AIOS_BACKUP_SRC:-}" ]] && ! prefix_verdict=$(check_lan_prefix); then
+  fail "$prefix_verdict"
+fi
 
 # The agent also runs at load, because launchd catches up a missed 06:12 after
 # sleep and not after a power-off: bb was shut down over the slot on 2026-10-11,

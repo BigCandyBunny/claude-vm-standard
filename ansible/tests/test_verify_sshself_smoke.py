@@ -7,7 +7,7 @@ there an unknown mode falls through to `return 0`: wired, green and doing
 nothing (adversary, 2026-11-16). So verify fires sshself for real:
 - refuses ssh to 127.0.0.1, to its own hostname, and to its own primary
   address -- the last is the only case that exercises the interface probe, the
-  part that catches the Insights incident (.22 to 192.0.2.22);
+  part that catches the Insights incident (.22 to its own address);
 - allows a forwarded loopback port;
 - and checks guard.py has a `stop` mode. That is a text check, not behaviour.
 

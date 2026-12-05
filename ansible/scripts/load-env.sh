@@ -44,13 +44,53 @@ env_example_path() {
   printf '%s\n' "$_load_env_root/.env.example"
 }
 
+# The LAN prefix (first three octets) is NOT a .env key: proxmox-estate reads
+# the same file, beside ~/.config/pve-token, and one fact lives in one place.
+# The repo is public and the prefix is not, so no consumer has a tracked
+# default for it. CLAUDE_VM_LAN_PREFIX_FILE is for the tests.
+lan_prefix_file() {
+  printf '%s\n' "${CLAUDE_VM_LAN_PREFIX_FILE:-$HOME/.config/lan-prefix}"
+}
+
 load_env() {
   _load_env_file=$(env_file_path)
-  [ -r "$_load_env_file" ] || return 0
-  set -a
-  # shellcheck disable=SC1090
-  . "$_load_env_file"
-  set +a
+  if [ -r "$_load_env_file" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$_load_env_file"
+    set +a
+  fi
+  # A LAN_PREFIX already in the environment wins; quiet like the .env half.
+  if [ -z "${LAN_PREFIX:-}" ] && [ -r "$(lan_prefix_file)" ]; then
+    LAN_PREFIX=$(tr -d ' \t\r\n' <"$(lan_prefix_file)")
+    export LAN_PREFIX
+  fi
+  return 0
+}
+
+# check_lan_prefix — the loud half for the prefix. It does not print the value:
+# a verdict needs the source and the fix, not the secret, and preflight output
+# is pasted into chats.
+check_lan_prefix() {
+  _clp_file=$(lan_prefix_file)
+  _clp_value="${LAN_PREFIX:-}"
+  _clp_from="LAN_PREFIX"
+  # load_env exports the file's content as LAN_PREFIX: blame the file then,
+  # because that is where the fix goes.
+  if [ -n "$_clp_value" ] && [ -r "$_clp_file" ] && \
+     [ "$_clp_value" = "$(tr -d ' \t\r\n' <"$_clp_file")" ]; then
+    _clp_from="$_clp_file"
+  fi
+  if [ -z "$_clp_value" ]; then
+    _clp_from="$_clp_file"
+    [ -r "$_clp_file" ] || { echo "missing: $_clp_file — no address can be built. Write the first three octets to it"; return 1; }
+    _clp_value=$(tr -d ' \t\r\n' <"$_clp_file")
+  fi
+  if ! printf '%s\n' "$_clp_value" | grep -Eqx '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}'; then
+    echo "unusable prefix in $_clp_from — it must be exactly three octets ($_clp_file)"
+    return 1
+  fi
+  echo "three octets, from $_clp_from"
 }
 
 _env_keys() {

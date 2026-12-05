@@ -43,9 +43,9 @@ esac
 . "${0:A:h}/load-env.sh"
 load_env
 
-VM428="${WATCHDOG_VM428:-leif@192.0.2.28}"
-VM225="${WATCHDOG_VM225:-leif@192.0.2.25}"
-VM222="${WATCHDOG_VM222:-leif@192.0.2.22}"
+VM428="${WATCHDOG_VM428:-leif@${LAN_PREFIX:-}.28}"
+VM225="${WATCHDOG_VM225:-leif@${LAN_PREFIX:-}.25}"
+VM222="${WATCHDOG_VM222:-leif@${LAN_PREFIX:-}.22}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 
 # Absolute path: launchd hands this agent PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
@@ -80,7 +80,11 @@ typeset -a CLAUDE_HOSTS
 # and it had: .23 (vm-423) joined claude_vms and was checked by nobody here
 # until 2026-08-24, while `claude-update.yml` had been updating it all along.
 # Compare against `ansible-inventory --graph claude_vms` when the fleet changes.
-CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS:-192.0.2.20 192.0.2.21 192.0.2.22 192.0.2.23 192.0.2.24 192.0.2.25 192.0.2.28 192.0.2.29 192.0.2.30})
+if [[ -n "${WATCHDOG_CLAUDE_HOSTS:-}" ]]; then
+  CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS})
+else
+  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{20,21,22,23,24,25,28,29,30})
+fi
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
 # PRIMARY for both since 2026-08-14, not a fallback. $2 is roughly days of
@@ -1256,6 +1260,9 @@ run_checks() {
   # this script. One fact, one finding. Every consumer has a tracked default,
   # so without this line a lost .env is a green run on the defaults.
   check "control-node .env" check_env_file
+  # No tracked default can stand in for the prefix: without it every address
+  # above is "<nothing>.NN", and this is the line that says why.
+  check "LAN prefix" check_lan_prefix
 
   print -r -- ""
   print -r -- "## the standard — is it all on GitHub?"

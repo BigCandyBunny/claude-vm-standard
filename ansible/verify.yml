@@ -665,7 +665,7 @@
           forwarded=$(fire "ssh 127.0.0.1 -p 2222 true")
           name=$(fire "ssh $(hostname) true")
           # The only case answered by the interface probe (ip -o addr), the part
-          # that catches the Insights incident: .22 to its own 192.0.2.22.
+          # that catches the Insights incident: .22 to its own address.
           own=$(fire "ssh {{ ansible_default_ipv4.address }} true")
           if grep -qF 'mode == "stop"' "$g"; then stop=1; else stop=0; fi
           echo "$self $forwarded $name $own $stop"
@@ -824,7 +824,7 @@
     # so the duplication cannot drift silently.
     starship_version: "1.26.0"
     micro_version: "2.0.13"
-    control_node_host: "192.0.2.15"
+    control_node_host: "{{ lan_prefix }}.15"
     control_node_user: "leifnaess"
     control_node_aliases: "bb,bb.jrc,bb.justresults.no"
     starship_bin: /usr/local/bin/starship

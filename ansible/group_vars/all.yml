@@ -1,0 +1,16 @@
+---
+# The LAN's first three octets. A fact about the control node, never about
+# this repo, which is public: LAN_PREFIX (scripts/load-env.sh exports it), else
+# ~/.config/lan-prefix, the file proxmox-estate reads too (CLAUDE_VM_LAN_PREFIX_FILE
+# is for the tests). Lookups run on the controller, so only bb needs the file.
+#
+# Absent, empty or not exactly three octets: the template fails with the fix in
+# its message, the same rule check_lan_prefix and proxmox_tag.py apply. There is
+# no fallback, because the fallback was the real prefix.
+_lan_prefix_file: "{{ lookup('ansible.builtin.env', 'CLAUDE_VM_LAN_PREFIX_FILE') or (lookup('ansible.builtin.env', 'HOME') ~ '/.config/lan-prefix') }}"
+_lan_prefix_raw: >-
+  {{ (lookup('ansible.builtin.env', 'LAN_PREFIX') | trim)
+     or (lookup('ansible.builtin.file', _lan_prefix_file, errors='ignore') | default('', true) | trim) }}
+lan_prefix: >-
+  {{ (_lan_prefix_raw is match('^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'))
+     | ternary(_lan_prefix_raw, undef(hint='no usable LAN prefix: write exactly three octets to ' ~ _lan_prefix_file ~ ', or set LAN_PREFIX')) }}

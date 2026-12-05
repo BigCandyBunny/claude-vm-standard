@@ -83,7 +83,7 @@ check() {
   fi
 }
 
-# fleet_hosts — "vm-420=192.0.2.20 ..." for every host in claude_vms.
+# fleet_hosts — "vm-420=<lan>.20 ..." for every host in claude_vms.
 #
 # One definition, two callers. The first cut inlined this twice and the copies
 # would have drifted; worse, both were silenced by `2>/dev/null`, so a
@@ -121,6 +121,7 @@ GROUPS_ARG="${*:-}"
 # the authoring hosts is simply not read. This row is where that is said.
 if want env; then
   check "control-node .env" check_env_file
+  check "LAN prefix" check_lan_prefix
 fi
 
 # --- proxmox: the inventory itself ----------------------------------------
@@ -239,6 +240,7 @@ if (( ${#FAILURES} )); then
     case "$f" in
       "gh api token")        print -r -- "  gh auth login" ;;
       "control-node .env")   print -r -- "  cp -n $(env_example_path) $(env_file_path)   # then make the two key lists agree" ;;
+      "LAN prefix")          print -r -- "  printf '<first three octets>\\n' > $(lan_prefix_file) && chmod 600 $(lan_prefix_file)" ;;
       "proxmox token present") print -r -- "  # restore ~/.config/pve-token (Proxmox API token)" ;;
       "inventory resolves")  print -r -- "  export PROXMOX_VE_API_TOKEN=... # or restore ~/.config/pve-token" ;;
       "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;

@@ -10,7 +10,7 @@ all:
       hosts:
         bb-laptop:
           # bb's ~/.ssh/config resolves the alias: LAN when reachable, else the
-          # tailnet, with HostKeyAlias 192.0.2.16 so BatchMode never prompts.
+          # tailnet, with HostKeyAlias <lan>.16 so BatchMode never prompts.
           ansible_host: bb-laptop
           ansible_user: leif
           # ansible.cfg's host_key_checking = False would accept any key; the

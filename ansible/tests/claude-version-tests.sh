@@ -25,6 +25,9 @@ FAIL=0
 typeset -a SSH
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
 typeset -a CLAUDE_HOSTS
+# A real host, so the real prefix: load_env reads ~/.config/lan-prefix.
+. "$(dirname "$0")/../scripts/load-env.sh" && load_env
+VM428_ADDR="${LAN_PREFIX:?no LAN prefix: write ~/.config/lan-prefix}.28"
 
 eval "$(sed -n '/^check_claude_versions() {/,/^}/p' "$WATCHDOG")"
 typeset -f check_claude_versions >/dev/null || {
@@ -44,7 +47,7 @@ ok()  { print -r -- "  ok    $1"; PASS=$((PASS + 1)); }
 bad() { print -r -- "  FAIL  $1 — $2"; FAIL=$((FAIL + 1)); }
 
 # --- 1. a real host reports a real version --------------------------------
-CLAUDE_HOSTS=(192.0.2.28)
+CLAUDE_HOSTS=("$VM428_ADDR")
 out=$(check_claude_versions 2>&1); rc=$?
 if (( rc == 0 )) && [[ "$out" == *"2."* ]]; then
   ok "a live host reports its version ($out)"
@@ -55,7 +58,7 @@ fi
 # --- 2. the version must not be a single character ------------------------
 # The exact defect above. "2 x1" is what a scalar subscript produces, and it
 # reads as a plausible answer, which is why it survived a first look.
-CLAUDE_HOSTS=(192.0.2.28)
+CLAUDE_HOSTS=("$VM428_ADDR")
 out=$(check_claude_versions 2>&1)
 if [[ "$out" =~ '[0-9]+\.[0-9]+\.[0-9]+' ]]; then
   ok "the version is a full version, not one character"

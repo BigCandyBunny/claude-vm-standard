@@ -1,7 +1,7 @@
 """Structural tests for update.yml's package-manager guards.
 
 update.yml targets `linux_vms`, which is *every* running Linux guest — not the
-`claude_vms` tag. On 2026-08-29 vm-326 (omarchy, 192.0.2.26) joined that group:
+`claude_vms` tag. On 2026-08-29 vm-326 (omarchy, <lan>.26) joined that group:
 an Arch box in an otherwise Ubuntu fleet. The playbook called
 `ansible.builtin.apt` unconditionally, so the monthly run could only ever error
 on it. The apt tasks were guarded to Debian and an Arch branch added; vm-326 left

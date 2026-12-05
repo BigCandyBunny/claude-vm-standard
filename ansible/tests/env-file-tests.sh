@@ -29,8 +29,14 @@ TMP=$(mktemp -d)
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
+# Every case reads a fixture prefix, never bb's real ~/.config/lan-prefix: a
+# CI runner has none, and a test must not pass or fail by machine. Cases that
+# need another file override this per call.
+printf '192.0.2\n' >"$TMP/fixture-prefix"
+export CLAUDE_VM_LAN_PREFIX_FILE="$TMP/fixture-prefix"
+
 # bb exports these from ~/.zshenv; a fixture run must not inherit them.
-unset GOLDEN_AUTHOR_HOSTS FLEET_MIN_HOSTS GOLDEN_SRC
+unset GOLDEN_AUTHOR_HOSTS FLEET_MIN_HOSTS GOLDEN_SRC LAN_PREFIX
 
 print -r -- "Tests for the control-node .env"
 print -r -- ""
@@ -138,6 +144,12 @@ for s in preflight.sh estate-watchdog.sh vm-verify.sh monthly-update.sh; do
   fi
 done
 
+if grep -qE '^ *check "LAN prefix" check_lan_prefix$' "$ANSIBLE/scripts/estate-watchdog.sh"; then
+  ok "the watchdog reports the LAN prefix"
+else
+  bad "watchdog prefix" "estate-watchdog.sh has no check \"LAN prefix\" line"
+fi
+
 typeset -a floors
 for s in preflight.sh vm-verify.sh monthly-update.sh; do
   floors+=("$(sed -n 's/^MIN_HOSTS=.*FLEET_MIN_HOSTS:-\([0-9]*\)}.*/\1/p' "$ANSIBLE/scripts/$s" | head -1)")
@@ -185,6 +197,100 @@ if (( rc != 0 )) && [[ "$out" == *"FAIL"*".env"* ]]; then
   ok "preflight fails on a missing .env"
 else
   bad "preflight env FAIL" "rc=$rc $(print -r -- "$out" | grep -m1 '\.env')"
+fi
+
+# --- 6b. the LAN prefix: a file beside pve-token, never a tracked default ---
+# The repo is public; the prefix is not. load_env exports it from the file so
+# the inventory and every script default see it, and check_lan_prefix is the
+# loud half: with no prefix there is no fallback, so preflight must say why the
+# addresses are wrong before anything else does. It never prints the value.
+printf '198.51.100\n' >"$TMP/prefix"
+for sh in bash zsh; do
+  got=$(CLAUDE_VM_ENV_FILE="$TMP/absent" CLAUDE_VM_LAN_PREFIX_FILE="$TMP/prefix" $sh -c \
+    ". '$LOADER' && load_env && sh -c 'printf %s \"\$LAN_PREFIX\"'" 2>&1)
+  if [[ "$got" == "198.51.100" ]]; then
+    ok "$sh: load_env exports LAN_PREFIX from the file, with or without .env"
+  else
+    bad "$sh prefix load" "expected 198.51.100, got '$got'"
+  fi
+  got=$(LAN_PREFIX=192.0.2 CLAUDE_VM_ENV_FILE="$TMP/absent" CLAUDE_VM_LAN_PREFIX_FILE="$TMP/prefix" $sh -c \
+    ". '$LOADER' && load_env && printf %s \"\$LAN_PREFIX\"" 2>&1)
+  if [[ "$got" == "192.0.2" ]]; then
+    ok "$sh: a LAN_PREFIX already set wins over the file (the tests steer by it)"
+  else
+    bad "$sh prefix precedence" "expected 192.0.2, got '$got'"
+  fi
+done
+
+if out=$(LAN_PREFIX= CLAUDE_VM_LAN_PREFIX_FILE="$TMP/prefix" check_lan_prefix 2>&1) \
+   && [[ "$out" != *"198.51.100"* ]]; then
+  ok "check_lan_prefix passes a three-octet file, without printing it — $out"
+else
+  bad "prefix PASS" "rc=$? out='$out'"
+fi
+for case in absent empty malformed; do
+  case $case in
+    absent)    f="$TMP/no-prefix" ;;
+    empty)     f="$TMP/prefix-empty";  printf '\n' >"$f" ;;
+    malformed) f="$TMP/prefix-bad";    printf '192.0.2.0\n' >"$f" ;;
+  esac
+  out=$(LAN_PREFIX= CLAUDE_VM_LAN_PREFIX_FILE="$f" check_lan_prefix 2>&1); rc=$?
+  if (( rc != 0 )) && [[ "$out" == *"$f"* ]]; then
+    ok "check_lan_prefix fails on an $case file, naming it"
+  else
+    bad "prefix $case" "rc=$rc out='$out'"
+  fi
+done
+
+# load_env exports a bad file's content as LAN_PREFIX; the verdict must still
+# blame the file, which is where the fix goes.
+out=$(LAN_PREFIX= CLAUDE_VM_ENV_FILE="$TMP/absent" CLAUDE_VM_LAN_PREFIX_FILE="$TMP/prefix-bad" zsh -c \
+  ". '$LOADER' && load_env && check_lan_prefix" 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"$TMP/prefix-bad"* ]]; then
+  ok "a bad prefix loaded from the file is blamed on the file"
+else
+  bad "prefix source" "rc=$rc out='$out'"
+fi
+
+# The playbooks' lookup must refuse what check_lan_prefix refuses: a value
+# that is present but not three octets would otherwise template "10.1.2.3.15".
+for v in "10.1.2.3" "  " "192.0.2."; do
+  out=$(cd "$ANSIBLE" && LAN_PREFIX="$v" CLAUDE_VM_LAN_PREFIX_FILE="$TMP/no-prefix" \
+    ansible localhost -i localhost, -c local --playbook-dir "$ANSIBLE" \
+    -m ansible.builtin.debug -a 'msg={{ lan_prefix }}.15' 2>&1); rc=$?
+  if (( rc != 0 )) && [[ "$out" == *"three octets"* ]]; then
+    ok "group_vars refuses LAN_PREFIX='$v'"
+  else
+    bad "group_vars '$v'" "rc=$rc $(print -r -- "$out" | grep -m1 -E 'msg|ERROR')"
+  fi
+done
+out=$(cd "$ANSIBLE" && LAN_PREFIX=192.0.2 ansible localhost -i localhost, -c local \
+  --playbook-dir "$ANSIBLE" -m ansible.builtin.debug -a 'msg={{ lan_prefix }}.15' 2>&1)
+if [[ "$out" == *'"msg": "192.0.2.15"'* ]]; then
+  ok "group_vars builds <prefix>.15 from a good LAN_PREFIX"
+else
+  bad "group_vars good" "$(print -r -- "$out" | grep -m1 msg)"
+fi
+
+out=$(CLAUDE_VM_ENV_FILE="$TMP/full" CLAUDE_VM_LAN_PREFIX_FILE="$TMP/no-prefix" LAN_PREFIX= \
+  "$ANSIBLE/scripts/preflight.sh" env 2>&1); rc=$?
+if (( rc != 0 )) && [[ "$out" == *"FAIL"*"LAN prefix"* ]]; then
+  ok "preflight fails on a missing LAN prefix"
+else
+  bad "preflight prefix FAIL" "rc=$rc $(print -r -- "$out" | grep -m1 -i 'prefix')"
+fi
+
+# No tracked file outside docs/ names a 192.168 address. The prefix is the
+# one thing this public repo must not carry, and a script default is how it
+# came back last time. docs/ is history; the publication rewrite clears it.
+# git grep: rc 1 is "no match", anything else is "could not look".
+leaks=$(git -C "$REPO" grep -nE '192\.168\.[0-9]{1,3}' -- . ':!docs' 2>&1); rc=$?
+if (( rc == 1 )); then
+  ok "no tracked file outside docs/ carries a 192.168 address"
+elif (( rc == 0 )); then
+  bad "address leak" "$(print -r -- "$leaks" | cut -d: -f1,2 | head -5 | tr '\n' ' ')"
+else
+  bad "address leak" "git grep could not run (rc=$rc) — nothing was checked: $leaks"
 fi
 
 # --- 7. it stays out of git -------------------------------------------------

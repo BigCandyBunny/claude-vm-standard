@@ -160,7 +160,7 @@ SUMMARIZER="${0:A:h}/insights_summary.py"
 # The IP, not "vm-225": that name only exists inside the Proxmox dynamic
 # inventory, which this script never loads. Confirm with
 # `ansible-inventory --host vm-225` if Hermes ever moves.
-HERMES_HOST="${HERMES_HOST:-192.0.2.25}"
+HERMES_HOST="${HERMES_HOST:-${LAN_PREFIX:-}.25}"
 HERMES_DEST="${HERMES_DEST:-.hermes/insights-latest.md}"
 
 push_summary() {

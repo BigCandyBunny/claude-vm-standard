@@ -19,6 +19,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
+# verify.yml builds control_node_host from lan_prefix (group_vars/all.yml),
+# which reads LAN_PREFIX first: the fixture runs under 192.0.2 (RFC 5737).
+export LAN_PREFIX=192.0.2
 FIXTURE="$(mktemp -d)/home"
 PASS=0
 FAIL=0

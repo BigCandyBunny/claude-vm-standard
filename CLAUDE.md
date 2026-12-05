@@ -110,7 +110,7 @@ ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
 ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 25 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
-ansible/tests/env-file-tests.sh                        # 24 tests; the control node's .env, its loader and its check
+ansible/tests/env-file-tests.sh                        # 40 tests; the control node's .env and LAN prefix, the loader, the checks, no leaked address
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source
 ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
@@ -180,6 +180,10 @@ mtime and rsync would otherwise report a change over nothing.
   And every `.env` key has a tracked default, so a lost file is a *green* run: the loader is quiet
   by design, and `check_env_file` (preflight `env`, the watchdog) is the half that fails. A new key
   goes in `.env.example` and in a consumer, or `env-file-tests.sh` fails.
+- **No address prefix in tracked files: the repo is public.** The LAN's first three octets live in
+  `~/.config/lan-prefix` on bb (`LAN_PREFIX` overrides it), and are written `<lan>` in prose and
+  `192.0.2` in tests. Unlike a `.env` key the prefix has **no** tracked default; `check_lan_prefix`
+  is its loud half. `env-file-tests.sh` fails on any `192.168` address outside `docs/`.
 - **Hook input is JSON on stdin.** There is no `$CLAUDE_TOOL_*` environment variable. The
   `PostToolUse` autoformat read a nonexistent env var until 2026-07-31 and was a no-op the whole
   time. Verify any new hook against a live payload rather than assuming it fired.
@@ -190,7 +194,7 @@ mtime and rsync would otherwise report a change over nothing.
   Worse, `hermes gateway restart` rewrites the unit to the CLI's default, which orphans the real
   jobs and disables every messaging platform. Verified 2026-08-10, both directions.
 - **`ssh_config` takes the FIRST value it obtains, not the last.** The control-node block
-  (`Match final host 192.0.2.15,...` → `User leifnaess`) is written at BOF for that reason; below
+  (`Match final host <lan>.15,...` → `User leifnaess`) is written at BOF for that reason; below
   an existing `User` it parses fine, does nothing, and reads as if it applied. `Match final` rather
   than `Host` because only the final pass sees `HostName` substitution, so aliases pointing at the
   control node are covered. Verified by `ssh -G`, never by grepping the file.

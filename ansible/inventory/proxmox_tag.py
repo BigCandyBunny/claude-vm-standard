@@ -33,7 +33,6 @@ Credentials come from the environment, or from ~/.config/pve-token:
 from __future__ import annotations
 
 import json
-import json
 import os
 import re
 import ssl
@@ -43,11 +42,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-ENDPOINT = os.environ.get("PROXMOX_VE_ENDPOINT", "https://192.0.2.11:8006")
 NODE = os.environ.get("PROXMOX_VE_NODE", "pve")
 TOKEN_FILE = Path.home() / ".config" / "pve-token"
 TAG = "claude_vms"
-SUBNET = "192.0.2"
+# The LAN's first three octets: a fact about the control node, not the repo,
+# which is public. Shared with proxmox-estate, which reads the same file.
+PREFIX_FILE = Path.home() / ".config" / "lan-prefix"
+_THREE_OCTETS = re.compile(r"\d{1,3}\.\d{1,3}\.\d{1,3}")
 ANSIBLE_USER = "leif"
 # Linux guests that are NOT part of the VM standard: no shell/devtools
 # provisioning, no verify, no monthly patching. vm-326 runs Omarchy, a desktop
@@ -64,6 +65,32 @@ EXCLUDED_VMIDS = frozenset({326})
 _TLS = ssl.create_default_context()
 _TLS.check_hostname = False
 _TLS.verify_mode = ssl.CERT_NONE
+
+
+def endpoint() -> str:
+    """PROXMOX_VE_ENDPOINT, else the single PVE node at octet 11 under the prefix."""
+    return os.environ.get("PROXMOX_VE_ENDPOINT") or f"https://{lan_prefix()}.11:8006"
+
+
+def lan_prefix() -> str:
+    """The first three octets: LAN_PREFIX (load_env exports it), else PREFIX_FILE.
+
+    No fallback. A guessed prefix would hand Ansible addresses nobody answers on,
+    or someone else's — and an inventory that cannot resolve must exit non-zero,
+    never print an empty or wrong fleet (2026-08-01).
+    """
+    value = os.environ.get("LAN_PREFIX", "").strip()
+    if not value:
+        try:
+            value = PREFIX_FILE.read_text().strip()
+        except FileNotFoundError:
+            value = ""
+    if not _THREE_OCTETS.fullmatch(value):
+        raise SystemExit(
+            f"no usable LAN prefix ({value!r}): write exactly three octets to "
+            f"{PREFIX_FILE}, or set LAN_PREFIX"
+        )
+    return value
 
 
 def address_for(vmid: int, config: dict[str, Any]) -> str:
@@ -86,7 +113,7 @@ def address_for(vmid: int, config: dict[str, Any]) -> str:
             "VMID whose last two digits are the host octet. Give the VM a static "
             "cloud-init address, or install the guest agent."
         )
-    return f"{SUBNET}.{vmid % 100}"
+    return f"{lan_prefix()}.{vmid % 100}"
 
 
 def hosts_with_tag(vms: list[dict[str, Any]], tag: str) -> list[dict[str, Any]]:
@@ -209,7 +236,7 @@ def _token() -> str:
 
 def _get(path: str) -> Any:
     request = urllib.request.Request(
-        f"{ENDPOINT.rstrip('/')}/api2/json{path}",
+        f"{endpoint().rstrip('/')}/api2/json{path}",
         headers={"Authorization": f"PVEAPIToken={_token()}"},
     )
     try:
@@ -224,7 +251,7 @@ def _get(path: str) -> Any:
             f"Check the token in {TOKEN_FILE} and its permissions."
         ) from exc
     except urllib.error.URLError as exc:
-        raise SystemExit(f"cannot reach {ENDPOINT}: {exc.reason}") from exc
+        raise SystemExit(f"cannot reach {endpoint()}: {exc.reason}") from exc
 
 
 def fetch_inventory() -> dict[str, Any]:

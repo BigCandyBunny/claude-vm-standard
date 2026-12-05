@@ -14,6 +14,7 @@ import pytest
 INVENTORY = Path(__file__).resolve().parents[1] / "inventory" / "proxmox_tag.py"
 sys.path.insert(0, str(INVENTORY.parent))
 
+import proxmox_tag
 from proxmox_tag import (
     address_for,
     build_inventory,
@@ -21,6 +22,12 @@ from proxmox_tag import (
     hosts_with_tag,
     linux_guests,
 )
+
+
+@pytest.fixture(autouse=True)
+def documentation_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real prefix is a fact about bb (~/.config/lan-prefix), never the repo."""
+    monkeypatch.setenv("LAN_PREFIX", "192.0.2")
 
 
 class TestStdlibOnly:
@@ -233,3 +240,44 @@ class TestBuildInventoryGroups:
             addresses_all={420: "192.0.2.20", 423: "192.0.2.23"},
         )
         assert inv["_meta"]["hostvars"]["vm-423"]["ansible_host"] == "192.0.2.23"
+
+
+class TestLanPrefix:
+    """No address prefix in the repo, and no fallback when the machine lacks one."""
+
+    @pytest.fixture
+    def prefix_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        path = tmp_path / "lan-prefix"
+        monkeypatch.setattr(proxmox_tag, "PREFIX_FILE", path)
+        monkeypatch.delenv("LAN_PREFIX", raising=False)
+        return path
+
+    def test_reads_the_file_when_the_environment_is_silent(self, prefix_file: Path) -> None:
+        prefix_file.write_text("198.51.100\n")
+        assert address_for(428, {}) == "198.51.100.28"
+
+    def test_a_missing_file_stops_the_inventory(self, prefix_file: Path) -> None:
+        # Exit non-zero naming the fix: an empty or wrong fleet must never look
+        # like a successful parse (the 2026-08-01 zero-host run).
+        with pytest.raises(SystemExit, match="lan-prefix"):
+            address_for(428, {})
+
+    @pytest.mark.parametrize("bad", ["", "192.0.2.0", "192.0.2.", "192.0"])
+    def test_an_empty_or_malformed_file_stops_it_too(self, prefix_file: Path, bad: str) -> None:
+        prefix_file.write_text(bad)
+        with pytest.raises(SystemExit, match="lan-prefix"):
+            address_for(428, {})
+
+    def test_a_static_address_needs_no_prefix(self, prefix_file: Path) -> None:
+        cfg = {"ipconfig0": "ip=203.0.113.25/24,gw=203.0.113.1"}
+        assert address_for(225, cfg) == "203.0.113.25"
+
+
+class TestEndpoint:
+    def test_defaults_to_octet_11_under_the_prefix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("PROXMOX_VE_ENDPOINT", raising=False)
+        assert proxmox_tag.endpoint() == "https://192.0.2.11:8006"
+
+    def test_the_environment_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PROXMOX_VE_ENDPOINT", "https://pve.example:8006")
+        assert proxmox_tag.endpoint() == "https://pve.example:8006"
