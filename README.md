@@ -53,7 +53,7 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
   belongs there, not here: the 15 `vbt-*` skills went back to vm-222's `modern-statarb` on 2026-10-23.
 - `agents/` — `adversary`, `builder`, `scout`, `vue-adversary`, **additive**: each VM's own agents
   stay.
-- `projects/*/memory/*.md` — project memory notes, **additive**; see "Project memory" below for the
+- `projects/*/memory/*.md` — project memory notes, **additive**: a note the VM lacks is added, and one it already has is never touched (`--ignore-existing`, since 2026-12-01, when `--checksum` rolled vm-222's resume note back six weeks). The cost: an edit in claude-config to a note a host already has never reaches that host, and nothing reports it; see "Project memory" below for the
   path-key rule that decides whether a note actually loads.
 - `statusline-command.sh`.
 - `settings.json` — the curated `ansible/files/settings.standard.json` merged into whatever the VM

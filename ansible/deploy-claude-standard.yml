@@ -422,15 +422,20 @@
     # projects/<path-key>/memory/, and `delete: true` would erase them. The key is
     # the repo's absolute path on that host, so a note only loads where the path
     # matches — see README § Project memory.
+    #
+    # --ignore-existing: a note the host already has is never touched. Until
+    # 2026-12-01 this ran --checksum, which REPLACED every note whose content
+    # differed, so vm-222's resume note and memory index went back six weeks to
+    # the golden copy. The host writes its notes; the golden checkout only
+    # harvests them, so on the host its own copy is the truth.
     - name: Sync projects/ memory additively (leaves each VM's own notes in place)
       ansible.posix.synchronize:
         src: "{{ golden_src }}/projects/"
         dest: "{{ claude_home }}/projects/"
         recursive: true
-        # Content decides, not timestamps: a git pull rewrites every mtime.
         times: false
         rsync_opts:
-          - "--checksum"
+          - "--ignore-existing"
           - "--include=*/"
           - "--include=*.md"
           - "--exclude=*"
