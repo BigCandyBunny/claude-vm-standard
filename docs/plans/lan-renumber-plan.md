@@ -96,7 +96,7 @@ cloud-init `ntp.conf.*.tmpl` examples are excluded.
 | PVE `/etc/hosts`, `/etc/resolv.conf` (`nameserver .1`) | node name and DNS |
 | PVE `/etc/pve/storage.cfg` | NFS backup storage `server .108` (TrueNAS) |
 | PVE VM configs | cloud-init `ipconfig0` with a static IP on 423 and 225; `nameserver .1` on 222, 224, 225 and template 8003 |
-| TrueNAS `.108` | its own address, plus the NFS share's allowed clients. SSH is closed and `showmount` fails (NFSv4 only), so the UI is needed (Leif) |
+| TrueNAS `.108` | its own address, plus the NFS share's two allowed clients, PVE (`.11`) and bb (`.15`) (Leif, 2026-12-05). SSH is closed, so the UI is needed |
 
 ### 3.3 VMs (all nine)
 
@@ -108,7 +108,7 @@ cloud-init `ntp.conf.*.tmpl` examples are excluded.
 
   | Host | Files |
   | --- | --- |
-  | vm-222 | `/etc/fstab` (NFS mount by IP), `/etc/redis/redis.conf` (bind), `/etc/ufw/user.rules` (6 rules) |
+  | vm-222 | `/etc/redis/redis.conf` (bind), `/etc/ufw/user.rules` (6 rules). The `/etc/fstab` hit is a commented-out line for `.26` ("DECOMMISSIONED 2026-08-17"), so it needs no change |
   | vm-224 | `/etc/redis/redis.conf` (bind) |
   | vm-225 | `/etc/ufw/user.rules` (1 rule); the cockpit shim listens on `.25:8790` |
   | vm-423 | `~/.config/systemd/user/jupyter-lab.service`, which binds `.23:8888` |
@@ -141,7 +141,8 @@ cloud-init `ntp.conf.*.tmpl` examples are excluded.
   - `~/.config/lan-prefix`;
   - `.env` in claude-vm-standard and AIS-OS;
   - Zed settings.
-- **bb-laptop:** DHCP on Wi-Fi; its tailnet fallback is unaffected.
+- **bb-laptop:** `.16`, set by hand on the laptop's command line, outside the DHCP range (Leif). It moves
+  in phase 3 with the other fixed hosts. Its tailnet fallback is unaffected.
 - **Tailscale:** no subnet routes. bb is an exit node, and tailnet addresses do not depend on the
   LAN, so the tailnet is the out-of-band path during the move. It covers bb, vm-420, vm-421 and
   vm-225. The PVE console covers the other VMs.
@@ -190,7 +191,7 @@ uses it. A failed step rolls back by removing what was added.
   - DHCP and the Unbound overrides stay as they are for now.
 - **TrueNAS:**
   - add `<new>.108` as an alias;
-  - add `<new>/24` to the NFS share's allowed clients.
+  - add `<new>.11` and `<new>.15` to the NFS share's allowed clients, beside the old two.
 - **The iLO** gets nothing new yet. It moves in phase 3, using its own UI.
 - **Verify:** give bb a temporary second address. From there, `<new>.1` must answer ping and DNS,
   an Internet fetch must work with `<new>` as the source, and `<new>.108` must answer.
@@ -213,7 +214,8 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
    - per-host edits, using the §3.3 table;
    - on PVE: `ipconfig0` and `nameserver` for VMs with cloud-init, and `storage.cfg` → `<new>.108`.
 3. On OPNsense, the 16 Unbound overrides move to `<new>` (there are no fixed DHCP leases). The iLO
-   moves to `<new>.119` in its own UI; check it answers before going on.
+   moves to `<new>.119` in its own UI; check it answers before going on. The laptop's fixed `.16`
+   is changed by hand on the laptop.
 4. Update the private repos (§3.5), one replace commit each, plus claude-config's SSH config.
    bb's `known_hosts` gets new entries as hosts are reached; prune the old ones afterwards.
 5. **Verify after each host:**
@@ -229,7 +231,7 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
   - the LAN primary becomes `<new>.1/24`, and the virtual IP is removed;
   - the three rules go back to `LAN net`, and the `LAN_BOTH` alias and the hybrid NAT rule go;
   - the DHCP range becomes `<new>.120–.199`.
-- **TrueNAS:** drop the old address and its NFS client entry.
+- **TrueNAS:** drop the old address and the two old NFS client entries.
 - **bb:** drop `.15` on `<old>`.
 
 ### Phase 5: proof
@@ -245,10 +247,15 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
 - What pf actually loads for the "block internal, allow Internet" rule (§3.1).
 - Whether automatic outbound NAT covers a virtual-IP subnet. The phase 1 hybrid rule makes this
   moot.
-- The TrueNAS NFS client list.
-- What `.183` and `.185` are. Both are inside the DHCP range, so they are clients. Also
-  `.115` and `.118`, outside the range: down, and not in DNS.
-- Whether `.26` (nfs/omarchy) and `.27` (win) still exist. Both are down or absent today.
-- Whether bb-laptop at `.16` is static on the laptop. `.16` is outside the DHCP range, yet the
-  fleet table says its Wi-Fi uses DHCP.
 - Whether jesse needs its `.167` DHCP lease.
+
+## 6. Answered (Leif, 2026-12-05)
+
+- **TrueNAS NFS clients:** PVE and bb (`.15`), no others.
+- **`.183`** is the Wi-Fi access point and **`.185`** the Apple TV. Both are DHCP clients and
+  follow the range, so they need no action beyond renewing their lease after phase 4.
+- **`.26` (nfs/omarchy) and `.27` (win)** still exist but are unused. Their DNS overrides move
+  with the rest. Their own address config is fixed only if they are ever started again; until
+  then they stay off and are left out of phases 2–4.
+- **bb-laptop `.16`** is set by hand on the laptop's command line (§3.5).
+- **`.115` and `.118`** are down and not in DNS. They are not part of the move.
