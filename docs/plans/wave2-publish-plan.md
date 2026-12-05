@@ -211,3 +211,35 @@ is committed.
 - **2026-12-05, Telegram/phone check (asked by Leif):** the full history of the four repos and all 15
   public repos contains no phone number, Telegram bot token, chat ID or `t.me` link. Leif's own number,
   checked by a script he ran without it entering the session: 0 matches in all 19.
+- **2026-12-05, phase 1 merged:** hermes-scripts#2, proxmox-estate#5, aios#17 and
+  claude-vm-standard#92. All clones pulled. vm-225's live digest matched `main` before the pull;
+  after a restart the shim refuses an unauthenticated POST with 401 on the same address.
+- **2026-12-05, phase 2:** for every repo:
+  - commit counts unchanged (7/20/94/140);
+  - 0 addresses left in any file or commit message;
+  - no tree differs beyond the address swap;
+  - authors and dates unchanged;
+  - gitleaks 0;
+  - each repo's gate green on a fresh clone.
+
+  proxmox-estate also dropped two committed `__pycache__` files, which held the prefix in
+  compiled bytes. A fresh aios clone needs `uv sync --all-extras` before `make check`; otherwise
+  the global ruff 0.16 formats Markdown (pre-existing).
+- **2026-12-05, phase 3:** the swap order was hermes-scripts, proxmox-estate, aios,
+  claude-vm-standard. For each:
+  - the remote refs matched the rewritten mirror before the flip;
+  - settings were copied (squash-only, delete-branch-on-merge; main protection with Gate, strict
+    and enforce-admins on the three repos with CI; secret scanning and push protection);
+  - every clone was reset, with files unchanged.
+
+  The archives hold no Actions secrets or variables. The guard refuses a push from a bare
+  mirror, so each push went from a normal clone of the rewritten history.
+- **2026-12-05, phase 4:** anonymous clones of all four show 0 address lines and no PR refs.
+  Preflight passes from the reset clone.
+- **2026-12-05, found afterwards:** five repos already public since 2026-12-04 showed the real
+  prefix. Their current files were fixed in wiki-engine#1, knowledge-system#4, ais-os-cockpit#3
+  and predictive-failure-agent#2, all merged. Their history keeps the old prefix until the LAN
+  is renumbered. Anonymous shallow clones of all 19 public repos: 0 address lines in current
+  files.
+- **Note:** every PR before the swap, including those named above (claude-vm-standard#92 etc.),
+  now lives in the private `<name>-archive` repo. The new repos number PRs from #1.
