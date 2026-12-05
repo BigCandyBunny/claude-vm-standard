@@ -56,10 +56,12 @@ cloud-init `ntp.conf.*.tmpl` examples are excluded.
   - ICMP to anywhere;
   - a pass whose description says "block other internal networks, allow the Internet". Its
     destination is stored as `any` with `not` set, and the alias `PrivateNetworks` exists but
-    the rule doesn't use it. **What pf makes of that is UNVERIFIED.** Either the rule passes
-    nothing, or the inversion is dropped and it passes everything, internal networks included.
-    The description matches neither. `pfctl -sr` on the router would settle it. It belongs to the
-    later firewall plan, not this move.
+    the rule doesn't use it. **In practice it passes everything.** LAN hosts reach the Internet,
+    and this is the only rule that could allow that, so OPNsense's firewall (pf underneath) is
+    ignoring the inversion. Today there is no internal network for it to block: `igc2` and
+    `igc3` have no address, and there are no VLANs. So it doesn't affect this move. The rule
+    should say what it means (destination `!PrivateNetworks`) once the later segmentation plan
+    adds networks worth blocking.
 - **The rules contain no hard-coded addresses.** Only their "created/updated by `root@.185`"
   metadata names the prefix, and that has no effect.
 - **16 Unbound host overrides** under `justresults.no`, by last octet:
@@ -244,7 +246,6 @@ One Ansible play, run first on dvlp (4xx), then prod one host at a time.
 
 ## 5. Unverified
 
-- What pf actually loads for the "block internal, allow Internet" rule (§3.1).
 - Whether automatic outbound NAT covers a virtual-IP subnet. The phase 1 hybrid rule makes this
   moot.
 - Whether jesse needs its `.167` DHCP lease.
