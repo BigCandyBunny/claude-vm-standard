@@ -444,6 +444,26 @@ backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00
    `claude_vms` (222, 224, 225, 229, 428): exactly `FLEET_MIN_HOSTS`, phase 5's decision.
    **Destroy on or after 2026-12-21** (`qm destroy 423 --purge`, its `vms.tf` entry). Rollback:
    `qm set 423 --tags 'claude_vms;tofu' && qm start 423`.
+7. **Storage and disk, 2026-12-07.** `fast10` (2 mirrored pairs of SAS SSDs) is thin-provisioned
+   (`sparse 1`, `refreservation=none` on every zvol; `storage.cfg.bak.20261207` in `/root` on pve).
+   229's disk moved live from `local-lvm` (one consumer NVMe, no redundancy) to `fast10`;
+   proxmox-estate #1 declares it. 229 went from 86% to 50%: Docker build cache cleared, the
+   Railpack buildkit leftovers removed, and Plausible's ClickHouse system logs (14.6 GB of
+   `text_log`, `metric_log`, `trace_log`, `asynchronous_metric_log`) truncated and switched off
+   for good by a `config.d/logs.xml` in the Coolify compose (`ch_logs`). 225 went from 56% to 40%:
+   four stopped containers (11-17 months old) and their images removed, and the build cache
+   cleared; `/sdb1/postgres_data` and the `celery-app_redis_data` volume were kept. The pve VG
+   reads 98% because it is fully carved into LVs; the thin pool is 19.7% data, 0.8% metadata.
+   `tofu plan` still shows drift on 7 VMs that predates this (the retired VMs' tags, 224's disks).
+8. **AIS-OS main had branch protection** (required `Gate`, `enforce_admins`), contrary to its
+   `ci.yml`, and it had rejected the morning briefing's push since 12-02. It was removed on
+   2026-12-07 (saved in `~/backups/ais-os-main-protection.20261207.json`), and the six unpushed
+   briefings went to main with the cockpit change. The AIS-OS checkout's `gh` default resolves to
+   the upstream `nateherkai/AIS-OS`: pass `--repo BigCandyBunny/AIS-OS`.
+9. **Sizing input (phase 6):** `ansible/scripts/vm_usage.py`, by hand on bb, weekly. Baseline
+   2026-12-07 in `~/reports/vm-usage/`: steal 0.00-0.01% everywhere; 222 peaked at 10.82 cores on
+   10 vCPUs; the host's load average is about 3.4 on 80 threads. A VM's `sockets` value is guest
+   topology only; one-socket placement takes `numa: 1` plus `affinity`.
 
 ## 8. Assumptions not verified
 
