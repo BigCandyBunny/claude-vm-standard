@@ -648,8 +648,8 @@ side announces its own absence rather than trusting bb's exit code.
 
 `no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 40 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
-backup mirror is fresh, the five default aios containers are running, `/health` answers, vm-428's
-disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
+backup mirror is fresh, the five default aios containers are running, `/health` answers, the aios host's
+(vm-229 since 2026-12-07) disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
 present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
 not got. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
 
@@ -811,16 +811,18 @@ Two bugs from its first run are worth knowing, since both are house bug classes:
 
 ### The aios database backup — nightly, proved by restoring
 
-The dump itself runs on `vm-428`, where the stack lives (`~/projects/aios/scripts/aios-backup.sh`,
-cron `17 3 * * *` UTC). bb's part is the offsite copy: `no.justresults.aios-backup-pull` rsyncs
-`vm-428:~/backups/aios/` to `~/backups/aios-vm428/` at **06:12 Oslo**, after the dump — and again at
+The dump itself runs on `vm-229`, where the stack lives since 2026-12-07 (before that `vm-428`;
+`~/projects/aios/scripts/aios-backup.sh`, cron `17 3 * * *` UTC). The app publishes
+`127.0.0.1:8010` there, since Coolify holds `:8000` (an untracked `docker-compose.override.yml`).
+bb's part is the offsite copy: `no.justresults.aios-backup-pull` rsyncs
+`vm-229:~/backups/aios/` to `~/backups/aios-mirror/` at **06:12 Oslo**, after the dump — and again at
 every login. launchd runs a missed slot at the next wake, not after a power-off: bb was shut down
 over 06:12 on 2026-10-11 and the mirror reached 35 h of its 36 h limit while that morning's dump sat
 on vm-428. A pull is idempotent, so the same agent simply also runs at load (`RunAtLoad`), with no
 decision about whether a slot was missed. What it needs is patience: the script waits up to five
-minutes for vm-428 to answer before it fails, since at login the network may not be up yet.
+minutes for the aios host to answer before it fails, since at login the network may not be up yet.
 
-**bb pulls; vm-428 does not push.** vm-428 holds no ssh credential for bb (verified 2026-08-10:
+**bb pulls; the aios host does not push.** vm-428 held no ssh credential for bb (verified 2026-08-10:
 `Permission denied (publickey)`), and that is the right direction to leave it — a backup host that
 the backed-up host can write to is a backup host that a compromise of that VM can erase.
 
@@ -832,7 +834,7 @@ Both halves refuse to pass vacuously:
 - **`pg_restore --list` does not catch truncation.** The table of contents sits at the head of a
   custom-format archive, so listing a cut-off dump succeeds. Only the real restore catches it —
   which is the entire argument for restoring on every run rather than listing. A negative test
-  asserts exactly this (`scripts/aios-backup-tests.sh` on vm-428, 5 cases).
+  asserts exactly this (`scripts/aios-backup-tests.sh` in the aios repo, 5 cases).
 - The pull asserts a dump is present and newer than 36 hours. `rsync` exits 0 when it faithfully
   copies nothing, so an empty or frozen mirror would otherwise read as a healthy backup.
 

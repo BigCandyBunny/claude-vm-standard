@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Pull the aios database backups from vm-428 to bb, so losing that VM does not
+# Pull the aios database backups from vm-229 (vm-428 until 2026-12-07) to bb, so losing that VM does not
 # lose its backups. launchd job: no.justresults.aios-backup-pull.
 #
-# The pull direction is not a style choice: vm-428 holds no ssh credential for
-# bb (verified 2026-08-10, "Permission denied (publickey)"), while bb holds keys
+# The pull direction is not a style choice: the aios host holds no ssh credential
+# for bb (vm-428, verified 2026-08-10, "Permission denied (publickey)"), while bb holds keys
 # for the whole fleet. Pushing would mean provisioning a new key in the wrong
 # direction -- a backup host the backed-up host can write to is also a backup
 # host that a compromise of that VM can erase.
@@ -18,9 +18,9 @@ set -u
 # The LAN prefix comes from load_env (~/.config/lan-prefix): no address in code.
 . "${0:A:h}/load-env.sh"
 load_env
-SRC_HOST="${AIOS_BACKUP_SRC:-leif@${LAN_PREFIX:-}.28}"
+SRC_HOST="${AIOS_BACKUP_SRC:-leif@${LAN_PREFIX:-}.29}"
 SRC_DIR="backups/aios/"
-DEST="${AIOS_BACKUP_DEST:-$HOME/backups/aios-vm428}"
+DEST="${AIOS_BACKUP_DEST:-$HOME/backups/aios-mirror}"
 MAX_AGE_HOURS="${AIOS_BACKUP_MAX_AGE_HOURS:-36}"
 
 log() { print -r -- "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
@@ -84,7 +84,7 @@ newest=$(/usr/bin/find "$DEST" -maxdepth 1 -name 'aios-*.dump' -type f | sort | 
 
 age_hours=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
 if (( age_hours > MAX_AGE_HOURS )); then
-  fail "newest dump is ${age_hours}h old (limit ${MAX_AGE_HOURS}h) -- backups on vm-428 have stopped"
+  fail "newest dump is ${age_hours}h old (limit ${MAX_AGE_HOURS}h) -- backups on vm-229 have stopped"
 fi
 
 count=$(/usr/bin/find "$DEST" -maxdepth 1 -name 'aios-*.dump' | wc -l | tr -d ' ')

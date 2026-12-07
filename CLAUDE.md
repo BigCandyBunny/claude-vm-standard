@@ -63,7 +63,7 @@ ansible/scripts/monthly-update.sh    # launchd wrapper (no.justresults.vm-update
 ansible/scripts/insights-report.sh   # launchd wrapper (no.justresults.claude-insights)
 ansible/scripts/insights_summary.py  # report HTML -> the text Hermes delivers
 ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --no-agent
-ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull), 06:12 and at login; bb pulls, vm-428 never pushes
+ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull), 06:12 and at login; bb pulls, the aios host (vm-229) never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
