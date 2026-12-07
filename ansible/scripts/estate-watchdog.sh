@@ -87,7 +87,8 @@ if [[ -n "${WATCHDOG_CLAUDE_HOSTS:-}" ]]; then
   CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS})
 else
   # .30 left 2026-12-07: n8n (vm-230) retired, the VM stopped.
-  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{20,21,22,23,24,25,28,29})
+  # .21 left 2026-12-07: predictive-failure-agent moved to Coolify on vm-229, vm-421 stopped.
+  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{20,22,23,24,25,28,29})
 fi
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
