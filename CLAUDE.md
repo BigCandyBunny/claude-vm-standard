@@ -66,6 +66,7 @@ ansible/scripts/hermes-insights-digest.sh  # runs on vm-225 under hermes cron --
 ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull), 06:12 and at login; bb pulls, the aios host (vm-229) never pushes
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
+ansible/scripts/vm_usage.py        # by hand, weekly while sizing: per-VM CPU (Proxmox RRD) and guest steal
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
 ansible/tests/                       # 22 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
@@ -116,6 +117,7 @@ ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pul
 ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
 ansible/tests/watchdog-golden-cron-tests.sh            # 13 tests; golden checkout on master and current, every Hermes cron job by name
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
+python3 -m pytest ansible/tests/test_vm_usage.py      # 10 tests; the VM usage report's pure functions
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:
