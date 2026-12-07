@@ -29,13 +29,26 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-FIELDS = ["date", "vmid", "name", "vcpus", "avg", "p95", "peak", "steal", "total"]
+FIELDS = [
+    "date",
+    "vmid",
+    "name",
+    "vcpus",
+    "avg",
+    "p95",
+    "peak",
+    "btime",
+    "steal",
+    "total",
+]
+Reading = tuple[int, int, int]  # (btime, steal, total)
 
 
 class UsageError(RuntimeError):
@@ -66,7 +79,7 @@ def summarize_rrd(avg_points: list[dict], max_points: list[dict]) -> dict:
         )
     cores_avg = [p["cpu"] * p["maxcpu"] for p in avg]
     cores_max = sorted(p["cpu"] * p["maxcpu"] for p in mx)
-    p95_index = max(0, round(0.95 * len(cores_max)) - 1)
+    p95_index = max(0, math.ceil(0.95 * len(cores_max)) - 1)  # nearest rank
     return {
         "vcpus": int(mx[-1]["maxcpu"]),
         "avg": sum(cores_avg) / len(cores_avg),
@@ -75,53 +88,67 @@ def summarize_rrd(avg_points: list[dict], max_points: list[dict]) -> dict:
     }
 
 
-def parse_proc_stat(text: str) -> tuple[int, int]:
-    """Return the guest's cumulative steal and total CPU time.
+def parse_proc_stat(text: str) -> Reading:
+    """Return the guest's boot time and cumulative steal and total CPU time.
 
     Args:
-        text: The contents of ``/proc/stat`` (the first line suffices).
+        text: ``/proc/stat``, or at least its aggregate ``cpu`` and ``btime``
+            lines.
 
     Returns:
-        ``(steal, total)`` in jiffies; total is user through steal, the guest
-        columns excluded because ``user`` already contains them.
+        ``(btime, steal, total)``: boot time in epoch seconds, and jiffies;
+        total is user through steal, the guest columns excluded because
+        ``user`` already contains them.
 
     Raises:
-        UsageError: No aggregate ``cpu`` line, or too few columns.
+        UsageError: No aggregate ``cpu`` line, too few columns, or no
+            ``btime``.
 
     Author: Leif Naess
     """
+    cpu: list[int] | None = None
+    btime: int | None = None
     for line in text.splitlines():
         parts = line.split()
         if parts and parts[0] == "cpu":
             if len(parts) < 9:
                 raise UsageError(f"short cpu line in /proc/stat: {line!r}")
-            values = [int(v) for v in parts[1:9]]
-            return values[7], sum(values)
-    raise UsageError("no aggregate cpu line in /proc/stat")
+            cpu = [int(v) for v in parts[1:9]]
+        elif len(parts) == 2 and parts[0] == "btime":
+            btime = int(parts[1])
+    if cpu is None:
+        raise UsageError("no aggregate cpu line in /proc/stat")
+    if btime is None:
+        raise UsageError("no btime line in /proc/stat")
+    return btime, cpu[7], sum(cpu)
 
 
-def steal_pct(prev: tuple[int, int] | None, cur: tuple[int, int]) -> float:
-    """Steal as a percentage of CPU time since the last run.
+def steal_pct(prev: Reading | None, cur: Reading) -> tuple[float, str]:
+    """Steal as a percentage of CPU time, and over which span.
+
+    The delta is used only when both readings are from the same boot (same
+    ``btime``) and both counters went up; otherwise the counters belong to
+    different boots and only the since-boot figure is honest.
 
     Args:
-        prev: ``(steal, total)`` from the last run, or None for none.
-        cur: ``(steal, total)`` now.
+        prev: ``(btime, steal, total)`` from the last run, or None for none.
+        cur: ``(btime, steal, total)`` now.
 
     Returns:
-        The percentage since the last run; since boot when there is no last run
-        or the counters went backwards (a reboot).
+        ``(percent, "since last run")`` or ``(percent, "since boot")``.
 
     Raises:
         UsageError: No CPU time elapsed between the two readings.
 
     Author: Leif Naess
     """
-    steal, total = cur
-    if prev is not None and total >= prev[1]:
-        steal, total = steal - prev[0], total - prev[1]
+    btime, steal, total = cur
+    span = "since boot"
+    if prev is not None and prev[0] == btime and steal >= prev[1] and total >= prev[2]:
+        steal, total, span = steal - prev[1], total - prev[2], "since last run"
     if total <= 0:
         raise UsageError("no CPU time elapsed since the last reading")
-    return 100.0 * steal / total
+    return 100.0 * steal / total, span
 
 
 def _run(cmd: list[str]) -> str:
@@ -150,13 +177,25 @@ def _pvesh(pve: str, path: str, *args: str) -> list[dict]:
     return json.loads(out)
 
 
-def _last_readings(history: Path) -> dict[str, tuple[int, int]]:
-    if not history.exists():
+def _last_readings(history: Path) -> dict[str, Reading]:
+    """The newest ``(btime, steal, total)`` per VMID in the history.
+
+    Rows without a ``btime`` (written before reboots were detected) are
+    skipped, so those VMs report since boot once.
+
+    Author: Leif Naess
+    """
+    if not history.exists() or history.stat().st_size == 0:
         return {}
-    last: dict[str, tuple[int, int]] = {}
+    last: dict[str, Reading] = {}
     with history.open(newline="") as f:
         for row in csv.DictReader(f):
-            last[row["vmid"]] = (int(row["steal"]), int(row["total"]))
+            if row.get("btime"):
+                last[row["vmid"]] = (
+                    int(row["btime"]),
+                    int(row["steal"]),
+                    int(row["total"]),
+                )
     return last
 
 
@@ -189,7 +228,8 @@ def collect(out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     history = out_dir / "history.csv"
     last = _last_readings(history)
-    today = dt.datetime.now(tz=dt.timezone.utc).date().isoformat()
+    now = dt.datetime.now().astimezone()
+    today = now.date().isoformat()
     rows: list[dict] = []
     lines: list[str] = []
     failed = 0
@@ -202,13 +242,25 @@ def collect(out_dir: Path) -> int:
                 _pvesh(pve, base, "--timeframe", "week", "--cf", "MAX"),
             )
             host = f"leif@{lan}.{int(vmid) % 100}"
-            cur = parse_proc_stat(_run([*SSH, host, "head", "-1", "/proc/stat"]))
-            steal = steal_pct(last.get(vmid), cur)
-        except (UsageError, json.JSONDecodeError, subprocess.TimeoutExpired) as e:
+            out = _run([*SSH, host, "hostname; grep -E '^(cpu|btime) ' /proc/stat"])
+            guest, _, stat = out.partition("\n")
+            # The address is derived from the VMID; a guest answering with
+            # another name means the reading belongs to some other VM.
+            if guest.split(".")[0] != name:
+                raise UsageError(f"{host} answers as {guest!r}, not {name!r}")
+            cur = parse_proc_stat(stat)
+            steal, since = steal_pct(last.get(vmid), cur)
+        except (
+            UsageError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            subprocess.TimeoutExpired,
+        ) as e:
             failed += 1
             lines.append(f"| {vmid} | {name} | FAILED: {e} | | | | |")
             continue
-        since = "since last run" if vmid in last else "since boot"
         lines.append(
             f"| {vmid} | {name} | {s['vcpus']} | {s['avg']:.2f} | {s['p95']:.2f}"
             f" | {s['peak']:.2f} | {steal:.2f}% ({since}) |"
@@ -222,12 +274,13 @@ def collect(out_dir: Path) -> int:
                 "avg": f"{s['avg']:.3f}",
                 "p95": f"{s['p95']:.3f}",
                 "peak": f"{s['peak']:.3f}",
-                "steal": cur[0],
-                "total": cur[1],
+                "btime": cur[0],
+                "steal": cur[1],
+                "total": cur[2],
             }
         )
 
-    new = not history.exists()
+    new = not history.exists() or history.stat().st_size == 0
     with history.open("a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
@@ -238,7 +291,11 @@ def collect(out_dir: Path) -> int:
         [
             f"# VM usage, week to {today}",
             "",
-            "CPU in cores from Proxmox's week RRD; steal from the guest's /proc/stat.",
+            (
+                "CPU in cores from Proxmox's week RRD: Avg is the mean of the bucket"
+                " averages, p95 and Peak are taken over the bucket maxima. Steal is"
+                " from the guest's /proc/stat."
+            ),
             "",
             "| VMID | Name | vCPUs | Avg | p95 | Peak | Steal |",
             "| --- | --- | --- | --- | --- | --- | --- |",
@@ -246,7 +303,10 @@ def collect(out_dir: Path) -> int:
             "",
         ]
     )
-    (out_dir / f"{today}.md").write_text(report)
+    report_path = out_dir / f"{today}.md"
+    if report_path.exists():  # a second run today keeps the first report
+        report_path = out_dir / f"{today}-{now:%H%M}.md"
+    report_path.write_text(report)
     print(report)
     return 1 if failed else 0
 

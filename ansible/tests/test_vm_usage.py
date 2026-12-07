@@ -52,32 +52,63 @@ def test_an_empty_series_raises_rather_than_reading_as_idle():
 PROC_STAT = """cpu  100 0 50 800 10 0 5 40 0 0
 cpu0 50 0 25 400 5 0 2 20 0 0
 intr 12345
+btime 1760000000
 """
 
 
-def test_proc_stat_gives_steal_and_total():
+def test_proc_stat_gives_boot_time_steal_and_total():
     # user nice system idle iowait irq softirq steal: guest columns excluded.
-    assert vu.parse_proc_stat(PROC_STAT) == (40, 1005)
+    assert vu.parse_proc_stat(PROC_STAT) == (1760000000, 40, 1005)
 
 
 def test_proc_stat_without_the_cpu_line_raises():
     with pytest.raises(vu.UsageError):
-        vu.parse_proc_stat("cpu0 1 2 3 4 5 6 7 8\n")
+        vu.parse_proc_stat("cpu0 1 2 3 4 5 6 7 8\nbtime 1\n")
+
+
+def test_proc_stat_without_btime_raises():
+    with pytest.raises(vu.UsageError):
+        vu.parse_proc_stat("cpu  1 2 3 4 5 6 7 8\n")
+
+
+def test_a_short_cpu_line_raises_usage_error_not_index_error():
+    with pytest.raises(vu.UsageError):
+        vu.parse_proc_stat("cpu  1 2 3\nbtime 1\n")
 
 
 def test_steal_is_the_delta_since_the_last_run():
-    assert vu.steal_pct((40, 1000), (90, 2000)) == pytest.approx(5.0)
+    assert vu.steal_pct((7, 40, 1000), (7, 90, 2000)) == (
+        pytest.approx(5.0),
+        "since last run",
+    )
 
 
 def test_steal_without_a_previous_run_is_since_boot():
-    assert vu.steal_pct(None, (40, 1000)) == pytest.approx(4.0)
+    assert vu.steal_pct(None, (7, 40, 1000)) == (pytest.approx(4.0), "since boot")
 
 
-def test_steal_after_a_reboot_falls_back_to_since_boot():
-    # Counters reset at boot, so a smaller total than last time means a reboot.
-    assert vu.steal_pct((500, 9000), (10, 1000)) == pytest.approx(1.0)
+def test_steal_after_a_reboot_is_since_boot_even_when_the_total_grew():
+    # A reboot resets the counters; by the next run the new total can already
+    # exceed the old one, so only the boot time can tell the two boots apart.
+    assert vu.steal_pct((7, 500, 1000), (8, 10, 5000)) == (
+        pytest.approx(0.2),
+        "since boot",
+    )
+
+
+def test_steal_with_counters_going_backwards_is_since_boot():
+    assert vu.steal_pct((7, 500, 9000), (7, 10, 1000)) == (
+        pytest.approx(1.0),
+        "since boot",
+    )
 
 
 def test_steal_with_no_elapsed_time_raises():
     with pytest.raises(vu.UsageError):
-        vu.steal_pct((40, 1000), (40, 1000))
+        vu.steal_pct((7, 40, 1000), (7, 40, 1000))
+
+
+def test_p95_is_the_nearest_rank_not_banker_rounding():
+    # 70 points: nearest rank is ceil(0.95 * 70) = 67, the 67th smallest.
+    mx = [_pt(i, maxcpu=1) for i in range(1, 71)]
+    assert vu.summarize_rrd([_pt(1, maxcpu=1)], mx)["p95"] == pytest.approx(67)
