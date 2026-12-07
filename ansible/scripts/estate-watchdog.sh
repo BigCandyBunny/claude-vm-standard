@@ -89,7 +89,8 @@ else
   # .30 left 2026-12-07: n8n (vm-230) retired, the VM stopped.
   # .21 left 2026-12-07: predictive-failure-agent moved to Coolify on vm-229, vm-421 stopped.
   # .20 left 2026-12-07: the AIS-OS cockpit moved to vm-225 (:8443), vm-420 stopped.
-  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{22,23,24,25,28,29})
+  # .23 left 2026-12-07: vm-423 (fin) retired, its notebooks moved to vm-428.
+  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{22,24,25,28,29})
 fi
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the

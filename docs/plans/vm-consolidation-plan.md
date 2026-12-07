@@ -432,6 +432,18 @@ backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00
    `leif@jrc-web` line in bb's `authorized_keys`). Rollback: `qm set 420 --tags 'claude_vms;tofu'
    && qm start 420` (its serve config and tunnel start on boot), then revert `briefing.py`.
    Rebuilding `dist/` now happens on 428; nothing on 225 builds it.
+6. **423 (fin): retired 2026-12-07.** Survey: JupyterLab on `:8888` the only service, nothing
+   edited since 10-13, no docker, no Tailscale, nothing calls it. `log-opt` was clean, pushed and
+   already on 428. Copied to 428: `~/notebooks/fin-ai-copilot` (not git, last edited 08-23, no
+   caches or `.venv`), `~/projects/quickstart` (not git), and `log-opt/.env` (EODHD key and MCP
+   URL). **428 already had a `log-opt/.env` and it was overwritten without a backup;** whether it
+   differed is unknown. 428's `log-opt` does not gitignore `.env`. Archive on pve:
+   `archive/fin-vm423-2026-12-07.tar.gz` (`~/notebooks` and `~/projects`, no `.venv`, 51 MB).
+   JupyterLab stopped, tag `claude_vms` removed, VM shut down. .23 is out of the watchdog's
+   `CLAUDE_HOSTS` and bb's `.env` (`.env.bak.20261207-423`). The inventory resolves five
+   `claude_vms` (222, 224, 225, 229, 428): exactly `FLEET_MIN_HOSTS`, phase 5's decision.
+   **Destroy on or after 2026-12-21** (`qm destroy 423 --purge`, its `vms.tf` entry). Rollback:
+   `qm set 423 --tags 'claude_vms;tofu' && qm start 423`.
 
 ## 8. Assumptions not verified
 
