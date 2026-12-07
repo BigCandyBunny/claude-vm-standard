@@ -213,6 +213,7 @@ playbook, then the suites that need no fleet — 318 checks in all:
 | --- | --- |
 | `test_proxmox_tag.py` | the dynamic inventory, stdlib-only |
 | `test_insights_summary.py` | the At-a-Glance extractor |
+| `test_vm_usage.py` | the VM usage report: cores not fractions, steal since the last run, an empty source raises |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
@@ -839,6 +840,20 @@ Both halves refuse to pass vacuously:
   copies nothing, so an empty or frozen mirror would otherwise read as a healthy backup.
 
 First run: 307MB database, 61MB archive, 48 seconds including the restore.
+
+### VM usage — the input to sizing
+
+`ansible/scripts/vm_usage.py`, run by hand on bb, reports for each running `claude_vms` VM its
+CPU in cores over the last week (average, 95th percentile, peak, from Proxmox's own RRD) and the
+guest's steal time (from `/proc/stat`: vCPUs runnable while the host ran something else). It
+writes `~/reports/vm-usage/<date>.md` and appends to `history.csv` there, so steal is reported as
+the delta since the last run. Run it weekly while sizing; a skipped week loses the week view's
+finer buckets but not the month view. A source that returns nothing is a `FAILED` row and exit 1,
+never an idle VM.
+
+A VM's `sockets` setting is only the topology the guest sees: it does not place the VM on a
+physical socket. Keeping a VM on one socket takes `numa: 1` and an `affinity` pin to that
+socket's cores.
 
 ### Inventory groups
 
