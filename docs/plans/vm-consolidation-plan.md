@@ -402,6 +402,23 @@ backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00
    **UNVERIFIED:** that `register_telegram_webhook.sh` takes the URL as an argument; that the AIOS
    image builds on 229 unchanged; whether anything other than `morning-briefing.sh` reaches AIOS
    through `dvlp.tail426763.ts.net`.
+4. **predictive-failure-agent (421): moved to Coolify on 229, 2026-12-07.** Coolify application
+   `sqpi1wy4fi3hy9brihrqrury` from the public GitHub repo, build pack Dockerfile,
+   `/deploy/Dockerfile`, no domain, port mapping `8020:8000`; the 9 `PFA_*` vars in Coolify.
+   `http://<lan>.29:8020/health` returns 200 from bb. The first deploy used Railpack, Coolify's
+   default build pack, and restarted in a loop until the build pack was set. On 421:
+   `docker compose down` (the Caddy volumes kept), tag `claude_vms` removed, VM shut down. .21
+   is out of the watchdog's `CLAUDE_HOSTS` and bb's `.env` (`.env.bak.20261207-421`).
+   **Destroy on or after 2026-12-21** (`qm destroy 421 --purge`, then its `vms.tf` entry).
+   Rollback: `qm set 421 --tags 'claude_vms;tofu' && qm start 421`, then `docker compose up -d`
+   in `~/projects/predictive-failure-agent/deploy`. `PFA_MODEL_PATH` points to a file that exists
+   on neither host. The survey:
+   Compose project
+   `~/projects/predictive-failure-agent/deploy`: `app` (built from the repo) behind Caddy on `:80`,
+   LAN only (no public DNS, no Tailscale serve). Repo `BigCandyBunny/predictive-failure-agent`,
+   main = origin, last commit 2026-12-05. **Stateless:** no volumes on the app, no database; config
+   is 9 `PFA_*` env vars (CMMS URL and key, model path, dry-run flag). No requests in the app or
+   Caddy logs over 7 days. 421 runs nothing else (fail2ban, the claude-update cron).
 
 ## 8. Assumptions not verified
 
