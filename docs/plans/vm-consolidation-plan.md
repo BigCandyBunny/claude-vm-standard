@@ -419,6 +419,19 @@ backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00
    main = origin, last commit 2026-12-05. **Stateless:** no volumes on the app, no database; config
    is 9 `PFA_*` env vars (CMMS URL and key, model path, dry-run flag). No requests in the app or
    Caddy logs over 7 days. 421 runs nothing else (fail2ban, the claude-update cron).
+5. **The AIS-OS cockpit (420): moved to 225, 2026-12-07.** 225's tailnet `:443` is the Hermes
+   dashboard, so the cockpit is `https://ai.tail426763.ts.net:8443` (tailnet only): `/` serves
+   `~/cockpit/dist` (copied from 420, built 12-01), `/api/` and `/briefings/` proxy
+   `127.0.0.1:8765`, which `cockpit-tunnel` (the same unit, autossh now installed) forwards to
+   bb's status endpoint. 225 has its own tunnel key, `~/.ssh/id_ed25519_macmini`, added to bb's
+   `authorized_keys`. `/`, `/api/status` and a briefing return 200 from bb; `/briefings/` itself
+   is a 404 on both hosts. AIS-OS `scripts/briefing.py` `COCKPIT_STATUS_URL` points to the new
+   address. On 420: tag `claude_vms` removed, VM shut down. .20 is out of the watchdog's
+   `CLAUDE_HOSTS` and bb's `.env` (`.env.bak.20261207-420`). **Destroy on or after 2026-12-21**
+   (`qm destroy 420 --purge`, its `vms.tf` entry, the `jrc-web` Tailscale node, and the
+   `leif@jrc-web` line in bb's `authorized_keys`). Rollback: `qm set 420 --tags 'claude_vms;tofu'
+   && qm start 420` (its serve config and tunnel start on boot), then revert `briefing.py`.
+   Rebuilding `dist/` now happens on 428; nothing on 225 builds it.
 
 ## 8. Assumptions not verified
 
