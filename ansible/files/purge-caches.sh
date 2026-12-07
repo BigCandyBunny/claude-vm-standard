@@ -37,12 +37,12 @@ add() { freed="${freed:+$freed, }$1"; }
 
 case "${1:-}" in
   uv)
-    $LOGIN_SHELL 'command -v uv' >/dev/null 2>&1
-    case $? in
-      0) ;;
-      1) exit 0 ;;   # no uv on this host
-      *) echo "uv FAILED: the login shell ($LOGIN_SHELL) did not run"; exit 1 ;;
-    esac
+    # The shell first, by name: a missing zsh must be a failure, not "no uv".
+    # Not by the exit code of the lookup below, which differs by shell (dash
+    # exits 127 for a missing command, zsh and bash 1).
+    command -v "${LOGIN_SHELL%% *}" >/dev/null 2>&1 || {
+      echo "uv FAILED: the login shell ($LOGIN_SHELL) did not run"; exit 1; }
+    $LOGIN_SHELL 'command -v uv' >/dev/null 2>&1 || exit 0   # no uv on this host
     log=$(mktemp)
     # `exec`, so $pid is uv itself and the kill reaches it, not a shell around it.
     $LOGIN_SHELL 'exec uv cache prune' >"$log" 2>&1 &

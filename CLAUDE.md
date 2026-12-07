@@ -78,7 +78,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 465 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 466 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -109,7 +109,7 @@ ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell pla
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
 ansible/tests/disk-check-tests.sh                      # 11 tests; the watchdog's disk wiring, offline via an SSH stub
-ansible/tests/purge-caches-tests.sh                    # 15 tests; the monthly cache purge, against stub binaries
+ansible/tests/purge-caches-tests.sh                    # 16 tests; the monthly cache purge, against stub binaries
 ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 43 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list

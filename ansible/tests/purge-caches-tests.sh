@@ -87,6 +87,14 @@ rm -f "$T/bin/uv"
 run uv
 [[ $RC == 0 && -z "$OUT" ]] && ok "a host without uv is not a failure" || bad "uv absent" "rc=$RC out=$OUT"
 
+# dash's `command -v` exits 127 for a missing command, where zsh and bash exit
+# 1. CI's /bin/sh is dash, and read the 127 as "no login shell" (2026-12-07).
+# This shell answers as dash does, so the case also runs on macOS.
+print -r -- '#!/bin/sh
+sh -c "$2"; r=$?; [ "$r" = 1 ] && exit 127; exit "$r"' > "$T/bin/dashlike"; chmod +x "$T/bin/dashlike"
+PURGE_LOGIN_SHELL="dashlike -c" run uv
+[[ $RC == 0 && -z "$OUT" ]] && ok "no uv under a dash-like shell is not a failure either" || bad "uv absent, dash" "rc=$RC out=$OUT"
+
 # --- apt and the journal -----------------------------------------------------
 head -c 3145728 /dev/zero > "$T/archives/big.deb"
 stub journalctl 'Vacuuming done, freed 0B of archived journals from /var/log/journal.
