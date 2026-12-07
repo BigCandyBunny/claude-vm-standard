@@ -225,7 +225,185 @@ run, a Telegram message, a page view in Plausible, the cockpit showing bb's stat
    estate watchdog's host list, herdr machines and `~/.ssh/config`.
 5. **Verify:** `make check`, `ansible-playbook verify.yml` `failed=0`, preflight shows 5 hosts.
 
-## 6. Assumptions not verified
+### Phase 6: size each VM to its role (after the migration)
+
+Asked by Leif, 2026-12-07. The host is an HPE ML350 Gen10 (80 threads, 378G RAM; pools in 2.1),
+and today's allocations are habit, not need: 2-10 vCPUs and 8-32G per VM, with 0-7G RAM actually
+used. Once the five fleet VMs carry their final roles:
+
+1. Measure a representative week per VM: CPU (`pvesh get /nodes/pve/qemu/<id>/rrddata
+   --timeframe week`), RAM in use and ARC pressure on the node, disk fill and growth, IO wait.
+2. Size from the measurement and the role: the dev host (428) and the IBKR trading host (222) get
+   the cores (VectorBT.PRO, backtests, the nightly lake build); services and Hermes get what they
+   use plus headroom. Sockets: one socket with N cores unless NUMA says otherwise; the current
+   2-socket layouts (e.g. 428) are accidental.
+3. Storage: roots on fast10, bulk data on tank10, nothing on `local-lvm` without a reason (its
+   media are still UNVERIFIED).
+4. Write the result into this plan as a table: VM, vCPU, sockets, RAM, disks, and the measurement
+   behind each.
+
+## 7. Progress log
+
+**Phase 1, done 2026-12-07.** .22 root 60 -> 120G (63G free), .24 root 24 -> 48G (33G free); .28's
+stale `~/.cache/uv` cleared (10.6GiB, root 14G -> 21G free; `UV_CACHE_DIR` was already
+`/mnt/fast10/uv-cache`); 327 excluded from the backup job; 326 destroyed (`--purge`); doc-read
+archived (`proxmox_backup/archive/doc-read-vm225-2026-12-07.tar.gz`, 154M; GitHub repo archived;
+checkout removed from .25); 175 backup files deleted (168 orphans across 33 VMIDs + 7 older 327
+backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00 run skips 327.
+
+**Phase 2, in progress 2026-12-07.**
+
+- 428 resized to 8 vCPU (`cores 4 x sockets 2`) and root 64 -> 160G (106G free after copies);
+  rebooted; AIOS containers came back (`unless-stopped`), `/health` 200.
+- Copied by tar stream through bb (no host-to-host ssh keys exist), `.venv`/`node_modules`/caches
+  excluded, sources untouched: from .22 19 dirs (claude-config, claude-vm-standard,
+  equity-bond-flow, equity-bond-flow-effects, hermes-scripts, jev-case, modern-statarb,
+  preAgent-research, quant-rsrch, robot-wealth, rw-modern-statarb, rwagent, rwagent-research{,-ii,
+  -iii}, trade-flow, various, working-groups, yolo) and `~/envs/vbt`; from .20 ais-os-cockpit;
+  from .21 predictive-failure-agent; from .23 log-opt and quickstart. Git state on 428 matches each
+  source exactly (modified files, stashes, unpushed branches). Skipped: .22's homepage-app and
+  .20's jrc-web (same repo, already on 428), noVNC, .25's third-party crawl4ai and
+  generic-docs-crawler.
+- `~/envs/vbt` rebuilt from its lock (vbt 2026.10.5, pandas 3.0.6, Python 3.13.12); JupyterLab
+  user unit installed, active on 127.0.0.1:8888; linger enabled on 428.
+- Gates on 428: trade-flow `make check-fast` rc=0; `make check` rc=0 for equity-bond-flow (122),
+  equity-bond-flow-effects (93), jev-case (395), log-opt (49), modern-statarb (511), yolo (713).
+  yolo first failed 4 tests by one ULP against R (1.7e-18): 428 ran `cpu: x86-64-v2-AES` (no AVX2,
+  FMA, AVX-512) while 222/224/225 run `cpu: host`. 428 set to `cpu: host`, rebooted, yolo green.
+  The other x86-64-v2-AES VMs (229, 230, 420, 421, 423) are for phase 6.
+- Leif's answers (2026-12-07): the remote-less research repos go to **RWLab**; **RStudio** is needed
+  on the dev host (research in R, then ported to Python/Rust); **no PostgreSQL on 428**: research
+  reads the lake, and the nightly PostgreSQL update stays on the trading host.
+- RWLab: `RWLab/preAgent-research`, `rwagent-research`, `-ii`, `-iii` created private (history scanned
+  for secrets first: none); remotes set on 428. Push pending: the guard refuses a push into a
+  remote-host repo, so Leif runs `ssh leif@<lan>.28 bash push-rwlab.sh`.
+- R 4.6.2 (CRAN `noble-cran40`), the same 132 r2u packages as .22 (from r2u **noble**; .22's
+  `cranapt.list` points at **jammy** on a noble host), RStudio Server 2024.12.1+563 (as .22), and
+  .22's user library (155 packages load; `ragg` replaced by the r2u build). `:8787` answers.
+- Lake copy: a new 300G tank10 disk `scsi3` with `backup=0`, ext4 at `/mnt/lake` (fstab by UUID).
+  Not on `scsi2`: that disk holds AIOS's PostgreSQL, and `backup=0` there would drop AIOS from the
+  nightly backup. Read-only access pending: adding 428's key to .22's `authorized_keys`
+  (`restrict,command="rrsync -ro /mnt/sdb/data/lake/"`) was refused to Claude by the permission
+  classifier; Leif runs the prepared script. Done by Leif 2026-12-07: read lists the lake, write and shell are
+  refused by rrsync.
+- Lake copy done: only the **current generation** (the lake is 126G, but 124G of it is 74 `min5`
+  and 2.2G of it 62 `daily` generations, none pruned; current `daily` 39M, `min5` 2.2G,
+  `adjustments` 265M). 149/149/149 parquet files match .22; AAPL reads with a UTC index and
+  `price_basis=adjusted`, last bar 2026-12-04. Refresh on 428 (rrsync refuses `-L`; the trailing
+  slash follows the link on .22's side):
+
+  ```bash
+  E="ssh -i ~/.ssh/lake_ro -o BatchMode=yes"
+  rsync -a --delete -e "$E" leif@<lan>.22:adjustments /mnt/lake/
+  rsync -a --delete -e "$E" leif@<lan>.22:daily/ /mnt/lake/daily/
+  rsync -a --delete -e "$E" leif@<lan>.22:min5/  /mnt/lake/min5/
+  ```
+
+  **Retention finding:** about 122G of .22's lake disk is superseded generations. Pruning them is a
+  trade-flow decision, and part of the deferred disk-retention work.
+- The 6 non-git dirs (quant-rsrch, robot-wealth with nested repos, rw-modern-statarb, rwagent,
+  various, quickstart) live on 428 under `~/projects/RWLab/` (889M), local only, as Leif decided
+  2026-12-07. Also moved there, same day: the RWLab GitHub repos (preAgent-research,
+  rwagent-research{,-ii,-iii}, working-groups) and `rw`. All 12 RWLab items now sit in
+  `~/projects/RWLab/` on 428.
+- **RWLab is development work and lives on 428 only** (Leif, 2026-12-07). The originals on .22 and
+  .23 are left in place until phase 3 strips .22 and .23 is retired; neither keeps a copy.
+
+**Open, needs Leif:**
+
+1. Work only on .22 that isn't on GitHub: trade-flow local branches `docs/shipgh-opens-prs` and
+   `archive/2026-10-23-external-seam`; uncommitted edits in yolo, modern-statarb (+1 stash),
+   equity-bond-flow-effects. They are now on 428 as well; phase 3's tarball keeps .22's copy.
+2. **n8n (230) retired, not migrated** (Leif, 2026-12-07). Done the same day: workflows and
+   credentials exported (`n8n export:*`, 3 + 3), `pg_dump -Fc`, and `n8n-launchpad` plus the n8n
+   volume tarred to `proxmox_backup/archive/n8n-vm230-2026-12-07.tar.gz` (4.7M, 29 entries,
+   sha256 `eca0dd6a89ddfd41` on both ends). Compose stack stopped, `qm shutdown 230`, tag
+   `claude_vms` removed (inventory: 8 claude_vms). **Destroy on or after 2026-12-21:**
+   `qm destroy 230 --purge`, then remove the `n8n` entry from proxmox-estate `vms.tf`. Until then
+   tofu sees tag drift on 230 (it derives `claude_vms` from `claude_vm = true`). Rollback:
+   `qm set 230 --tags claude_vms;tofu && qm start 230`, then `docker compose up -d`.
+   Survey that led to it:
+   n8n 2.12.3 in queue mode (main, worker, postgres 16, redis) from `~/projects/n8n-launchpad`,
+   not a git repo. 3 workflows (`My workflow` and two copies of `Hacker News Daily to Google
+   Sheets`), **0 active**, 3 credentials, 0 executions kept, DB 11 MB. Nothing created or changed
+   since 2026-03-22. `WEBHOOK_URL=http://localhost:5678/`, no tunnel unit, so nothing outside can
+   call it. Recommended: retire to backup like doc-read (tarball of `n8n-launchpad` with its `.env`,
+   which holds `N8N_ENCRYPTION_KEY`, plus a `pg_dump` and the n8n volume), stop 230 for 14 days,
+   then destroy. If n8n is wanted later, it is a Coolify one-click service on 229.
+3. **AIOS (428 -> 229): done 2026-12-07, plain compose, approved by Leif.** Downtime 14:24-14:28 UTC.
+   - Data: backup `aios-2026-12-07_1424.dump` verified by restore on 428; restored on 229 with
+     row counts identical in all 11 tables; volumes and bind dirs matched by file count and bytes.
+   - 229: `~/projects/aios` at `2fd2ac9`, untracked override `127.0.0.1:8010`; Tailscale
+     `prod.tail426763.ts.net` (key expiry off); Funnel `:443` `/telegram` only, `:8443` tailnet-only,
+     the design in AIS-OS `decisions/log.md` 2026-05-26. Webhook re-registered; Leif's message
+     answered from 229 at 14:34. Cron `aios-backup.sh` 03:17 moved; status `OK`.
+   - Consumers: bb pull (`~/backups/aios-mirror`, renamed from `aios-vm428`) OK; watchdog's AIOS
+     section all ok, routing canary included; AIS-OS `.env` and Hermes `.env` repointed (backups
+     `.env.bak.20261207-aios229`), Hermes gateway restarted by `systemctl --user`, HERMES_HOME intact;
+     `aios.py ask` from bb and Hermes's `ask.py` both answered over `prod:8443`.
+   - 428: `docker compose down`, the 10 `aios_*` volumes kept; **delete on or after 2026-12-21**
+     (`docker volume rm $(docker volume ls -q | grep ^aios_)`). Rollback until then: `docker compose
+     up -d` on 428, Funnel back on 428, webhook to `https://dvlp.tail426763.ts.net`.
+   - **Found on the way:** my instruction `tailscale funnel --bg 8000` on 428 had made the whole app
+     public for about 2 h (the agent API included); removed. The admin-console clean-up logged 428 out
+     of Tailscale (its node had been renamed `prod`); Leif re-logged it in as `dvlp`, key expiry off.
+     The login restored the old public Funnel; cleared with `tailscale funnel reset` (No serve config).
+   - Watchdog problems not caused by this: `.22` nightly market data failed since 12-05; Hermes news
+     digest state 68 h old. `.30` dropped from `CLAUDE_HOSTS` (n8n retired).
+
+   The survey and plan as approved:
+
+   **Live outage, found by the survey and not caused by the migration:** Tailscale on 428 has been
+   logged out since **2026-12-01 04:09** (`journalctl -u tailscaled`: "node key has expired"), so
+   the Funnel is gone (`tailscale serve status --json` = `{}`). Telegram's webhook still points at
+   `https://dvlp.tail426763.ts.net/telegram/webhook` (`getWebhookInfo`), so the bot has been unable
+   to receive messages for 6 days. The watchdog missed it: it checks `/health` on 127.0.0.1 only.
+   Fix, in Leif's terminal: `ssh leif@<lan>.28`, then `sudo tailscale up` (opens a login URL) and
+   `sudo tailscale funnel --bg 8000`; disable key expiry for `dvlp` in the Tailscale admin console.
+   **Fixed 2026-12-07** (Leif ran `tailscale up --hostname=dvlp --operator=leif --ssh` and the
+   Funnel): `BackendState` Running, Funnel on with `/` and `/telegram` -> :8000, public `/health`
+   200 from bb, `getWebhookInfo` no error, `KeyExpiry` None.
+
+   Facts (`docker inspect`, `du`, `psql` on 428):
+   - Compose project `~/projects/aios` (GitHub `BigCandyBunny/aios`, main = origin, 6 untracked
+     files): app, celery-worker, celery-beat (built locally from `build: .`), postgres:17,
+     redis:7; `aios-caddy` sits behind `profiles: [caddy]` and does not run.
+   - Data: DB 342 MB (`articles` 10,296 rows, `messages` 700, `briefings` 231); volumes
+     `aios_documents` 359M, `aios_etl_context_hub` 75M, `aios_beat_schedule` 176K; bind mounts
+     `data/` 373M, `credentials/`, `identity/`, `deploy/container.gitconfig`, and the
+     `aios-context-deploy` key (pushes to `BigCandyBunny/aios-context`).
+   - Telegram is webhook-only (`set_webhook` in `src/aios/services/telegram.py`, no polling path).
+   - Host dependencies: cron `aios-backup.sh` 03:17 (dump + restore test); bb's
+     `aios-backup-pull.sh` (`SRC_HOST` .28); `estate-watchdog.sh` (8 references to .28: container
+     names, `127.0.0.1:8000/health`, the backup status file); AIS-OS `morning-briefing.sh` on bb
+     reaches AIOS over the tailnet.
+   - 229: 4 vCPU, 31G (24G cache), Coolify 4.7.10 + Plausible; **no Tailscale**; Coolify holds
+     `0.0.0.0:8000`, which collides with `aios-app`'s `127.0.0.1:8000`.
+
+   **Recommendation: plain `docker compose` on 229, not a Coolify resource.** Coolify would rename
+   containers, relocate the untracked bind mounts under `/data/coolify/applications/<uuid>/`, and
+   move secrets into its UI, and each of those breaks the backup script, the bb pull and the
+   watchdog. Plain compose keeps all three as they are, except the host. Cost: Coolify does not
+   manage or redeploy AIOS; a deploy stays `git pull && docker compose up -d --build`, as today.
+
+   Steps (each verified before the next):
+
+   | # | Where | Command | Verify | Rollback |
+   | --- | --- | --- | --- | --- |
+   | 1 | 229 | install Tailscale (apt repo); Leif runs `sudo tailscale up`, key expiry off | `tailscale status` online | `tailscale down` |
+   | 2 | 428 | `docker compose stop app celery-worker celery-beat`; `scripts/aios-backup.sh` | status file `OK`, restore test passed | `docker compose start` |
+   | 3 | 428 -> 229 via bb | tar-stream `~/projects/aios` (with `.env`, `credentials`, `identity`, `data`; no `.venv`, `node_modules`) and the three volumes into same-named volumes | file counts and `du` match | delete on 229 |
+   | 4 | 229 | untracked `docker-compose.override.yml`: app on `127.0.0.1:8010`; `docker compose up -d postgres redis`; restore globals + dump; `docker compose up -d --build` | `/health` ok on :8010; row counts match step 2 | `docker compose down` on 229 |
+   | 5 | 229 | `sudo tailscale funnel --bg 8010`; re-register the webhook to the 229 URL (`register_telegram_webhook.sh`) | `getWebhookInfo` url = 229, no error; a Telegram message answered | re-register the 428 URL |
+   | 6 | 229 | cron `aios-backup.sh` 03:17 | next morning's status `OK` | remove the line |
+   | 7 | bb, PR in this repo | `aios-backup-pull.sh` and `estate-watchdog.sh` point at .29 and port 8010; AIS-OS `morning-briefing.sh` at the 229 tailnet name | watchdog green next 06:40; pull mirrors a fresh dump | revert the PR |
+   | 8 | 428 | `docker compose down` (volumes kept 14 days); remove the 03:17 cron line | `docker ps` has no `aios-*` | `docker compose up -d`, webhook back to 428 |
+
+   **UNVERIFIED:** that `register_telegram_webhook.sh` takes the URL as an argument; that the AIOS
+   image builds on 229 unchanged; whether anything other than `morning-briefing.sh` reaches AIOS
+   through `dvlp.tail426763.ts.net`.
+
+## 8. Assumptions not verified
 
 - That nothing besides the cockpit depends on 420, and nothing external on 421.
 - That AIOS, n8n and predictive-failure-agent run under Coolify unchanged (each is docker today).

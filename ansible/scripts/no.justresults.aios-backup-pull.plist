@@ -20,7 +20,7 @@
     <key>RunAtLoad</key>
     <true/>
 
-    <!-- 06:12 Oslo = 04:12 UTC, after the 03:17 UTC dump on vm-428. -->
+    <!-- 06:12 Oslo = 04:12 UTC, after the 03:17 UTC dump on vm-229. -->
     <key>StartCalendarInterval</key>
     <dict>
         <key>Hour</key>

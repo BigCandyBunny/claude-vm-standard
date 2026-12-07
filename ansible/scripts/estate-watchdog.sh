@@ -43,7 +43,10 @@ esac
 . "${0:A:h}/load-env.sh"
 load_env
 
-VM428="${WATCHDOG_VM428:-leif@${LAN_PREFIX:-}.28}"
+# AIOS moved from vm-428 to vm-229 on 2026-12-07; Coolify holds :8000 there, so the
+# app publishes 127.0.0.1:8010 (an untracked docker-compose.override.yml on 229).
+AIOS_HOST="${WATCHDOG_AIOS_HOST:-leif@${LAN_PREFIX:-}.29}"
+AIOS_PORT="${WATCHDOG_AIOS_PORT:-8010}"
 VM225="${WATCHDOG_VM225:-leif@${LAN_PREFIX:-}.25}"
 VM222="${WATCHDOG_VM222:-leif@${LAN_PREFIX:-}.22}"
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
@@ -83,7 +86,8 @@ typeset -a CLAUDE_HOSTS
 if [[ -n "${WATCHDOG_CLAUDE_HOSTS:-}" ]]; then
   CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS})
 else
-  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{20,21,22,23,24,25,28,29,30})
+  # .30 left 2026-12-07: n8n (vm-230) retired, the VM stopped.
+  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{20,21,22,23,24,25,28,29})
 fi
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
@@ -1289,7 +1293,7 @@ run_checks() {
   print -r -- ""
   print -r -- "## bb — backup mirror"
   check "aios dump mirrored < 36h" bash -c '
-    newest=$(find "$HOME/backups/aios-vm428" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
+    newest=$(find "$HOME/backups/aios-mirror" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
     [ -n "$newest" ] || { echo "no dump in the mirror"; exit 1; }
     [ -s "$newest" ] || { echo "newest dump is empty"; exit 1; }
     age=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
@@ -1297,7 +1301,7 @@ run_checks() {
     echo "$(basename "$newest") ${age}h"'
 
   print -r -- ""
-  print -r -- "## vm-428 — aios"
+  print -r -- "## vm-229 — aios"
   # NOT aios-caddy: it sits behind `profiles: [caddy]` in docker-compose.yml,
   # so `docker compose up` never starts it and its absence is correct. The
   # container that used to linger here was a stale object from a one-off
@@ -1305,17 +1309,17 @@ run_checks() {
   # holds it on the tailnet address) and never ran again. Checking an opt-in
   # service is a permanent false alarm, which is how real alerts get ignored.
   for c in aios-app aios-postgres aios-redis aios-celery-worker aios-celery-beat; do
-    check "$c running" "${SSH[@]}" "$VM428" \
+    check "$c running" "${SSH[@]}" "$AIOS_HOST" \
       "test \"\$(docker inspect -f '{{.State.Running}}' $c 2>/dev/null)\" = true || { docker inspect -f '{{.State.Status}}: {{.State.Error}}' $c 2>/dev/null | head -c 120; exit 1; }"
   done
-  check "aios /health" "${SSH[@]}" "$VM428" \
-    'test "$(curl -s --max-time 10 http://127.0.0.1:8000/health)" = "{\"status\":\"ok\"}"'
-  check "backup ran and verified" "${SSH[@]}" "$VM428" \
+  check "aios /health" "${SSH[@]}" "$AIOS_HOST" \
+    "test \"\$(curl -s --max-time 10 http://127.0.0.1:$AIOS_PORT/health)\" = '{\"status\":\"ok\"}'"
+  check "backup ran and verified" "${SSH[@]}" "$AIOS_HOST" \
     'read -r ts state detail < ~/.aios-backup-status 2>/dev/null || { echo "no status file"; exit 1; }
      [ "$state" = OK ] || { echo "last backup $state: $detail"; exit 1; }
      age=$(( ( $(date +%s) - $(date -d "$ts" +%s) ) / 3600 ))
      [ "$age" -le 36 ] || { echo "last backup was ${age}h ago"; exit 1; }'
-  check "disk under 85%" "${SSH[@]}" "$VM428" \
+  check "disk under 85%" "${SSH[@]}" "$AIOS_HOST" \
     'u=$(df -P / | awk "NR==2{print \$5}" | tr -d "%"); [ "$u" -lt 85 ] || { echo "root at ${u}%"; exit 1; }'
   # The only check here that asks whether an answer is CORRECT rather than
   # whether a service is UP. On 2026-08-11 the KH said "your knowledge hub has
@@ -1333,7 +1337,7 @@ run_checks() {
   # failure); that needs an LLM call and does not belong in a free daily sweep.
   # And it proves the data and index, not the Python path, which the repository
   # unit tests cover.
-  check "kh retrieval canary" "${SSH[@]}" "$VM428" \
+  check "kh retrieval canary" "${SSH[@]}" "$AIOS_HOST" \
     'n=$(docker exec -i aios-postgres psql -U aios -d aios -qtA -f - \
            < /home/leif/projects/aios/scripts/kh_canary.sql 2>&1) \
        || { echo "canary query failed: $(echo "$n" | head -1)"; exit 1; }
@@ -1349,8 +1353,8 @@ run_checks() {
   # reading the answer -- the same method that exposed the original defect, and
   # the only one immune to a fluent wrong answer. Costs one model call and ~47s
   # per day, which is why it is a separate script from the free SQL canary.
-  check "kh routing canary" "${SSH[@]}" "$VM428" \
-    '/home/leif/projects/aios/scripts/kh_routing_canary.sh'
+  check "kh routing canary" "${SSH[@]}" "$AIOS_HOST" \
+    "CANARY_AIOS_URL=http://127.0.0.1:$AIOS_PORT/api/agent/query CANARY_METRICS_URL=http://127.0.0.1:$AIOS_PORT/metrics /home/leif/projects/aios/scripts/kh_routing_canary.sh"
 
   print -r -- ""
   print -r -- "## vm-225 — hermes"
