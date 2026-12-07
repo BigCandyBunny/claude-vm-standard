@@ -90,3 +90,61 @@ class TestNoCommunityGeneral:
             if "community.general." in p.read_text()
         ]
         assert not users, f"playbooks using community.general: {users}"
+
+
+SCRIPT = "ansible.builtin.script"
+
+
+def _purge(update_tasks, mode):
+    hits = [
+        (t, conds)
+        for t, conds in update_tasks
+        if SCRIPT in t and f"purge-caches.sh {mode}" in str(t[SCRIPT])
+    ]
+    assert len(hits) == 1, f"expected one purge-caches.sh {mode} task, got {len(hits)}"
+    return hits[0]
+
+
+class TestCachePurges:
+    """files/purge-caches.sh, added 2026-12-07 (tests/purge-caches-tests.sh)."""
+
+    def test_uv_is_pruned_as_the_user_not_root(self, update_tasks):
+        """uv's cache is the login user's; as root it would prune root's, empty."""
+        task, conds = _purge(update_tasks, "uv")
+        assert not task.get("become"), task
+        assert guarded_by(conds, "ansible_check_mode"), conds
+
+    def test_apt_and_journal_run_as_root_on_debian_only(self, update_tasks):
+        task, conds = _purge(update_tasks, "system")
+        assert task.get("become") is True, task
+        assert guarded_by(conds, "Debian"), conds
+        assert guarded_by(conds, "ansible_check_mode"), conds
+
+    def test_a_failed_purge_never_lands_in_rescue(self, update_tasks):
+        """A failure in the block would erase the host's patch record."""
+        for mode in ("uv", "system"):
+            task, _ = _purge(update_tasks, mode)
+            assert task.get("failed_when") is False, (mode, task)
+
+    def test_nothing_freed_is_not_a_change(self, update_tasks):
+        """The script prints nothing on a quiet month; that must read unchanged."""
+        for mode in ("uv", "system"):
+            task, _ = _purge(update_tasks, mode)
+            assert "stdout" in str(task.get("changed_when")), (mode, task)
+
+    def test_a_purge_that_printed_nothing_but_failed_is_still_reported(self, update_tasks):
+        """A script that dies before printing must not read as 'nothing to reclaim'."""
+        recorder = next(
+            t["ansible.builtin.set_fact"]["caches_freed"]
+            for t, _ in update_tasks
+            if "caches_freed" in t.get("ansible.builtin.set_fact", {})
+        )
+        assert "uv_purge.rc" in recorder and "system_purge.rc" in recorder, recorder
+
+    def test_what_was_freed_reaches_the_summary(self):
+        plays = yaml.safe_load(PLAYBOOK.read_text())
+        text = PLAYBOOK.read_text()
+        assert "caches_freed" in text
+        report = next(p for p in plays if p.get("name") == "Report")
+        summary = next(t for t in report["tasks"] if t.get("name") == "Summary")
+        assert any("caches freed" in m for m in summary["ansible.builtin.debug"]["msg"])

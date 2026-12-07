@@ -464,6 +464,12 @@ backups, ~2.0T): backup share 84% -> 45%, 2.8T free. To confirm: tonight's 21:00
    2026-12-07 in `~/reports/vm-usage/`: steal 0.00-0.01% everywhere; 222 peaked at 10.82 cores on
    10 vCPUs; the host's load average is about 3.4 on 80 threads. A VM's `sockets` value is guest
    topology only; one-socket placement takes `numa: 1` plus `affinity`.
+10. **Disk and backup retention, watched and purged** (`feat/disk-retention`). The watchdog judges
+    each fleet VM's root and each pve storage (80% a note, 90% a failure) and reports backups of
+    deleted or excluded guests with the `pvesm free` command; first live read: 12 checks, all ok.
+    `update.yml` now prunes uv (bounded at 300 s), cleans apt and vacuums the journal to 500M.
+    The purge ran once on vm-224 on 2026-12-07: uv 187M to 68K, apt and journal had nothing to
+    free. trade-flow's lake generations on .22 (124G of `min5`) are left to trade-flow, Leif's call.
 
 ## 8. Assumptions not verified
 

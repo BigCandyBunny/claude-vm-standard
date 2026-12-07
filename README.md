@@ -207,13 +207,14 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 318 checks in all:
+playbook, then the suites that need no fleet — 466 checks in all:
 
 | Suite | Covers |
 | --- | --- |
 | `test_proxmox_tag.py` | the dynamic inventory, stdlib-only |
 | `test_insights_summary.py` | the At-a-Glance extractor |
 | `test_vm_usage.py` | the VM usage report: cores not fractions, steal since the last run, an empty source raises |
+| `test_disk_check.py` | the watchdog's disk verdicts: 80% a note, 90% a failure, backups of deleted or excluded guests, an empty source raises |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
@@ -223,6 +224,8 @@ playbook, then the suites that need no fleet — 318 checks in all:
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
+| `disk-check-tests.sh` | the watchdog's disk wiring: an unreachable VM or pve fails, one check per pve finding |
+| `purge-caches-tests.sh` | the monthly cache purge: what it freed, nothing as an empty line, a failure named |
 | `vm-verify-tests.sh` | the weekly verify — the wrapper, the watchdog's reader, and one-run-one-finding |
 | `watchdog-findings-tests.sh` | NEW vs REPEAT, when a repeat can clear, and the self-clearing state file |
 | `authoring-host-tests.sh` | unpushed standard work, the machine list, and which paths a robot writes |
@@ -429,6 +432,13 @@ Rollout record: `docs/plans/devtools-rollout-plan.md`.
 container currently runs, and `vm-428` keeps `aios-app:rollback-20260811` precisely so a bad deploy
 can be backed out. Added after the watchdog's "disk under 85%" check fired on `vm-428`: one
 `aios --prod` rebuild had left 10.7 GB of build cache, 4.3 GB of it reclaimable and none in use.
+
+**It also purges three other caches** (`files/purge-caches.sh`, since 2026-12-07): `uv cache prune`
+as the login user (13 GB on vm-222, 8.8 GB on vm-428 when measured), and as root `apt-get clean` and
+`journalctl --vacuum-size=500M` (`journal_max_size`). The summary's `caches freed:` line says what
+each host gave back; a purge that failed is named there and never marks the host unpatched. The uv
+prune is bounded at 300 s: it otherwise waits for ever while another uv process holds the cache, which
+would stall the serial run at that host.
 
 ## Inventory — derived from Proxmox tags
 
@@ -649,10 +659,12 @@ side announces its own absence rather than trusting bb's exit code.
 
 `no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 40 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
-backup mirror is fresh, the five default aios containers are running, `/health` answers, the aios host's
-(vm-229 since 2026-12-07) disk is under 85%, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
+backup mirror is fresh, the five default aios containers are running, `/health` answers, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
 present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
-not got. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
+not got. **Disk and backups** (since 2026-12-07, judged in `scripts/disk_check.py`): each fleet VM's
+root and each enabled pve storage is a note at 80% and a failure at 90%, and an inactive storage
+fails; backups of a VMID that is no longer a guest, and of an excluded guest beyond its newest, are a
+note that prints the `pvesm free` command. Nothing is deleted for you. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
 
 Deploy it the same way as the insights report. **The agent runs the script straight from this
 checkout** — there is no copy step, so a `git pull` is the whole deploy:

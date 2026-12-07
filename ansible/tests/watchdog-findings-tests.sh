@@ -127,6 +127,23 @@ F="weekly fleet verify — last run FAILED — verify exited 4; failed: vm-222 (
   && ok "a different exit code is a different finding" \
   || bad "over-normalisation" "exit 2 and exit 4 collapsed to one key"
 
+# A filling disk. Its numbers move daily; the fault (which disk, which
+# threshold) does not, and must keep one identity. Crossing from 80% to 90%
+# is a new fault, and so is another disk.
+G="root fill .22 — over 90%, now 91% (95G of 104G)"
+H="root fill .22 — over 90%, now 93% (97G of 104G)"
+I="root fill .22 — over 80%, now 85% (88G of 104G)"
+J="root fill .28 — over 90%, now 91% (95G of 104G)"
+[[ "$(finding_key "$G")" == "$(finding_key "$H")" ]] \
+  && ok "a disk filling further keeps the identity" \
+  || bad "disk normalisation" "91% and 93% produced different keys"
+[[ "$(finding_key "$G")" != "$(finding_key "$I")" ]] \
+  && ok "crossing a threshold is a different finding" \
+  || bad "over-normalisation" "over 80% and over 90% collapsed to one key"
+[[ "$(finding_key "$G")" != "$(finding_key "$J")" ]] \
+  && ok "another disk is a different finding" \
+  || bad "over-normalisation" ".22 and .28 collapsed to one key"
+
 [[ "$(finding_key "no unpushed standard on localhost — 1 uncommitted path(s) at 7630c71")" \
    == "no unpushed standard on localhost — 1 uncommitted path(s) at 7630c71" ]] \
   && ok "evidence with no age suffix is left alone" \
