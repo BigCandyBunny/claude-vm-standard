@@ -67,8 +67,10 @@ ansible/scripts/aios-backup-pull.sh  # launchd (no.justresults.aios-backup-pull)
 ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verify.yml, Mondays 05:30 and at login
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/vm_usage.py        # by hand, weekly while sizing: per-VM CPU (Proxmox RRD) and guest steal
+ansible/scripts/disk_check.py      # the watchdog's disk verdicts: VM roots, pve pools, orphaned backups
+ansible/files/purge-caches.sh      # update.yml's monthly uv/apt/journal purge; prints what it freed
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
-ansible/tests/                       # 22 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 25 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -76,7 +78,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 318 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 465 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -106,8 +108,10 @@ python3 -m pytest ansible/tests/test_verify_sshself_smoke.py # 3 tests; verify f
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
+ansible/tests/disk-check-tests.sh                      # 11 tests; the watchdog's disk wiring, offline via an SSH stub
+ansible/tests/purge-caches-tests.sh                    # 15 tests; the monthly cache purge, against stub binaries
 ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
-ansible/tests/watchdog-findings-tests.sh               # 40 tests; NEW vs REPEAT, and when a repeat can clear
+ansible/tests/watchdog-findings-tests.sh               # 43 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
 ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 25 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
@@ -118,6 +122,7 @@ ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes sid
 ansible/tests/watchdog-golden-cron-tests.sh            # 13 tests; golden checkout on master and current, every Hermes cron job by name
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 python3 -m pytest ansible/tests/test_vm_usage.py      # 10 tests; the VM usage report's pure functions
+python3 -m pytest ansible/tests/test_disk_check.py    # 40 tests; disk fill and backup retention verdicts
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:

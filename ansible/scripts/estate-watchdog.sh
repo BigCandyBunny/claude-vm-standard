@@ -49,6 +49,26 @@ AIOS_HOST="${WATCHDOG_AIOS_HOST:-leif@${LAN_PREFIX:-}.29}"
 AIOS_PORT="${WATCHDOG_AIOS_PORT:-8010}"
 VM225="${WATCHDOG_VM225:-leif@${LAN_PREFIX:-}.25}"
 VM222="${WATCHDOG_VM222:-leif@${LAN_PREFIX:-}.22}"
+# The Proxmox node, as root: pvesh and pvesm need it. bb already reaches it so.
+PVE_HOST="${WATCHDOG_PVE_HOST:-root@${LAN_PREFIX:-}.11}"
+# Disk fill and backup retention are JUDGED in disk_check.py (stdlib, tested in
+# tests/test_disk_check.py); this script only fetches the facts. One predicate
+# for the 80/90 thresholds, not one per caller.
+DISK_CHECK="${WATCHDOG_DISK_CHECK:-${0:A:h}/disk_check.py}"
+# One JSON document from pve: its storage, the backups on every active storage
+# that holds backups, the guests, and the backup jobs. `set -eo pipefail`, so a
+# pvesh that fails leaves the document unparseable and the check FAILS. That
+# does not reach the pvesm in the `for` word list: a failing pvesm sends no
+# backups at all, and disk_check.py's require_backups_read is what refuses it.
+PVE_DISK_PROBE='set -eo pipefail; n=$(hostname)
+printf "{\"storage\":"; pvesh get /nodes/$n/storage --output-format json
+printf ",\"backups\":{"; sep=
+for s in $(pvesm status --content backup | awk "NR>1 && \$3==\"active\" {print \$1}"); do
+  printf "%s\"%s\":" "$sep" "$s"
+  pvesh get /nodes/$n/storage/$s/content --content backup --output-format json; sep=,
+done
+printf "},\"guests\":"; pvesh get /cluster/resources --type vm --output-format json
+printf ",\"jobs\":"; pvesh get /cluster/backup --output-format json; printf "}"'
 REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 
 # Absolute path: launchd hands this agent PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
@@ -248,6 +268,8 @@ check() {
   # fault": printed, counted, and kept out of FAILURES, so it reaches the report
   # body without raising the header to PROBLEM. Not a pass — the line says so.
   # A check has to return it on purpose; no tool the checks call exits 75.
+  # disk_check.py returns it for the other kind of note: worth saying, not yet
+  # a fault (a disk past 80%, a backup nobody will restore).
   if (( rc == 75 )); then
     print -r -- "  note  $label — ${out:-(no output)}"
     return
@@ -272,8 +294,11 @@ check() {
 
 # finding_key <text> — the identity of a finding, stable across days.
 #
-# Normalises the ONE volatile thing a finding's evidence carries: the age suffix
-# check_fleet_verify appends, "(25h ago)" -> "(Nh ago)". Nothing else, and
+# Normalises the volatile things a finding's evidence carries: the age suffix
+# check_fleet_verify appends, "(25h ago)" -> "(Nh ago)", and a disk's numbers
+# after "now" (disk_check.py: "over 90%, now 93% (97G of 104G)"), so a disk that
+# fills further stays one finding while crossing 80 -> 90% is a new one.
+# Nothing else, and
 # deliberately not a general digit-collapse: "failed: vm-222" and "failed:
 # vm-223" are different faults and must not share an identity.
 #
@@ -294,7 +319,7 @@ check() {
 # stay two findings. Tabs go with the newlines, since a tab would split fields.
 finding_key() {
   print -r -- "$1" \
-    | sed -E 's/\(([0-9]+)([hd]) ago\)/(N\2 ago)/g' \
+    | sed -E 's/\(([0-9]+)([hd]) ago\)/(N\2 ago)/g; s/, now [0-9]+% \([^)]*\)/, now N%/g' \
     | tr '\n\r\t' '   ' | tr -s ' ' | sed -E 's/^ +//; s/ +$//'
 }
 
@@ -1226,6 +1251,54 @@ wait_for_network() {
 
 # --- checks ----------------------------------------------------------------
 
+# --- disk fill and backup retention -------------------------------------------
+#
+# Oracle: a live read, every run (df on each VM; pvesh on pve). Written by the
+# workloads and by vzdump, never by this script. Report-only: nothing here
+# deletes, because a deleted backup cannot be brought back. Why it exists: on
+# 2026-12-07 the backup share held 1.84T for 33 deleted VMIDs, built up over
+# seven months, and vm-222's root had reached 93%, neither of them reported.
+
+# check_root_fill <ip> — one VM's root, judged by disk_check.py: 80% a note,
+# 90% a FAILURE. An unreachable host fails; it never reads as an empty disk.
+check_root_fill() {
+  local host="$1" out
+  out=$("${SSH[@]}" "leif@$host" 'df -Pk /' 2>&1) || {
+    echo "could not read df on $host: ${out:0:80}"; return 1; }
+  print -r -- "$out" | "$PY" "$DISK_CHECK" df
+}
+
+# disk_verdict <verdict> <evidence> — turn one disk_check.py line back into
+# check()'s exit-code contract. Anything but ok or note is a failure.
+disk_verdict() {
+  print -r -- "$2"
+  case "$1" in
+    ok) return 0 ;;
+    note) return 75 ;;
+    *) return 1 ;;
+  esac
+}
+
+# check_pve_disk — one check() per finding disk_check.py prints: each storage
+# pool, then backups of deleted and of excluded guests. Called directly from
+# run_checks, never in $(...), because check() appends to FAILURES and a
+# subshell would discard them; the loop reads a here-string for the same reason.
+check_pve_disk() {
+  local raw out verdict label evidence
+  raw=$("${SSH[@]}" "$PVE_HOST" "$PVE_DISK_PROBE" 2>/dev/null) || {
+    check "pve storage and backups" disk_verdict fail \
+      "ssh to $PVE_HOST or pvesh failed (rc $?); run the probe by hand to see why"
+    return
+  }
+  out=$(print -r -- "$raw" | "$PY" "$DISK_CHECK" pve) || {
+    check "pve storage and backups" disk_verdict fail "unreadable answer: ${out:0:120}"
+    return
+  }
+  while IFS=$'\t' read -r verdict label evidence; do
+    check "$label" disk_verdict "$verdict" "$evidence"
+  done <<< "$out"
+}
+
 run_checks() {
   print -r -- "## bb — scheduled agents"
   # estate-watchdog watches itself: its exit code now means "ran", so a non-zero
@@ -1253,6 +1326,15 @@ run_checks() {
   # imports, the byte-identical mirror against the golden checkout, the hook end
   # to end, the shell standard, and the control-node ssh account.
   check "weekly fleet verify" check_fleet_verify
+
+  print -r -- ""
+  print -r -- "## fleet — disk and backups"
+  # Every fleet VM's root, then pve's pools and backups. vm-229's own
+  # "disk under 85%" left aios's section for this: one fact, one finding.
+  for h in "${CLAUDE_HOSTS[@]}"; do
+    check "root fill .${h##*.}" check_root_fill "$h"
+  done
+  check_pve_disk
 
   print -r -- ""
   print -r -- "## vm-222 — trade-flow nightly"
@@ -1322,8 +1404,6 @@ run_checks() {
      [ "$state" = OK ] || { echo "last backup $state: $detail"; exit 1; }
      age=$(( ( $(date +%s) - $(date -d "$ts" +%s) ) / 3600 ))
      [ "$age" -le 36 ] || { echo "last backup was ${age}h ago"; exit 1; }'
-  check "disk under 85%" "${SSH[@]}" "$AIOS_HOST" \
-    'u=$(df -P / | awk "NR==2{print \$5}" | tr -d "%"); [ "$u" -lt 85 ] || { echo "root at ${u}%"; exit 1; }'
   # The only check here that asks whether an answer is CORRECT rather than
   # whether a service is UP. On 2026-08-11 the KH said "your knowledge hub has
   # nothing on this topic" about a corpus holding three matching articles --

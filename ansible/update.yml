@@ -31,6 +31,9 @@
     # 229 prod, 230 n8n) are reported instead, so you restart them deliberately.
     auto_reboot_groups: [dvlp]
     reboot_timeout: 600
+    # What `journalctl --vacuum-size` keeps. journald's own cap is 10% of the
+    # filesystem up to 4G; on 2026-12-07 the journals were 195M-1.1G.
+    journal_max_size: 500M
 
   tasks:
     # Everything is wrapped so a host that errors is RECORDED rather than failed.
@@ -147,6 +150,48 @@
           # rather than restating the rule and letting the two disagree.
           when: docker_prune is defined and docker_prune is changed
 
+        # The other caches, added 2026-12-07 when vm-222's root had reached 93%
+        # unreported: uv (13G on vm-222, 8.8G on vm-428), the journal and the
+        # apt archive. files/purge-caches.sh prints what it freed, or nothing,
+        # and names a purge that failed (tests/purge-caches-tests.sh).
+        #
+        # failed_when: false — a failed purge must not reach the rescue below,
+        # which would record the host as unpatched. It is said in the summary
+        # instead, as "uv FAILED: ...".
+        #
+        # uv as the login user, not root: its cache is the user's, and the
+        # script finds it from a login shell (vm-428 keeps it on /mnt/fast10).
+        - name: Prune the uv cache
+          ansible.builtin.script: files/purge-caches.sh uv
+          register: uv_purge
+          changed_when: uv_purge.stdout | trim | length > 0
+          failed_when: false
+          when: not ansible_check_mode
+
+        - name: Clear the apt archive and vacuum the journal
+          ansible.builtin.script: "files/purge-caches.sh system {{ journal_max_size }}"
+          become: true
+          register: system_purge
+          changed_when: system_purge.stdout | trim | length > 0
+          failed_when: false
+          when:
+            - ansible_os_family == "Debian"
+            - not ansible_check_mode
+
+        # The script names its own failures in stdout. One that died before
+        # printing (rc set, stdout empty) would otherwise read as "nothing to
+        # reclaim", so its exit code stands in.
+        - name: Record what the cache purges freed
+          ansible.builtin.set_fact:
+            caches_freed: >-
+              {{ [uv_purge.stdout | default('') | trim
+                    or ('uv purge FAILED (rc ' ~ uv_purge.rc ~ ')'
+                        if (uv_purge.rc | default(0)) != 0 else ''),
+                  system_purge.stdout | default('') | trim
+                    or ('system purge FAILED (rc ' ~ system_purge.rc ~ ')'
+                        if (system_purge.rc | default(0)) != 0 else '')]
+                 | select | join(', ') }}
+
         - name: Check whether a reboot is required
           ansible.builtin.stat:
             path: /var/run/reboot-required
@@ -238,6 +283,13 @@
       when: (hostvars[item].docker_reclaimed | default('')) | length > 0
       delegate_to: localhost
 
+    - name: Collect hosts where other caches were purged
+      ansible.builtin.set_fact:
+        purged: "{{ (purged | default([])) + [item + ' (' + hostvars[item].caches_freed + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: (hostvars[item].caches_freed | default('')) | length > 0
+      delegate_to: localhost
+
     # Never contacted at all: no fact was set, so nothing else in this report
     # would mention the host.
     - name: Collect hosts that were never reached
@@ -263,6 +315,7 @@
           - "rebooted:            {{ rebooted | default([]) | join(', ') or 'none' }}"
           - "REBOOT STILL NEEDED: {{ pending_reboot | default([]) | join(', ') or 'none' }}"
           - "docker cache freed:  {{ pruned | default([]) | join(', ') or 'nothing to reclaim' }}"
+          - "caches freed:        {{ purged | default([]) | join(', ') or 'nothing to reclaim' }}"
           - "errored:             {{ errored | default([]) | join(' | ') or 'none' }}"
           - "NEVER REACHED:       {{ never_reached | default([]) | join(', ') or 'none' }}"
           - "Hosts needing a reboot are prod-class and are never rebooted unattended - restart
