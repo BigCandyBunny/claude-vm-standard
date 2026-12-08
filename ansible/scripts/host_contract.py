@@ -191,6 +191,65 @@ def hosts(contract: dict[str, Any]) -> list[tuple[str, int, str]]:
     return [(n, h["octet"], h["user"]) for n, h in sorted(contract["hosts"].items())]
 
 
+def parse_inventory(text: str) -> dict[str, str]:
+    """Read preflight's inventory list, "name=address" separated by blanks.
+
+    Args:
+        text: What preflight's fleet_hosts printed.
+
+    Returns:
+        Address by host name.
+
+    Raises:
+        ContractError: A token has no address, or the list names no host;
+            an empty inventory must never read as agreement.
+
+    Author: Leif Naess
+    """
+    out: dict[str, str] = {}
+    for token in text.split():
+        name, sep, address = token.partition("=")
+        if not sep or not name or not address:
+            raise ContractError(f"inventory entry {token!r} has no address")
+        out[name] = address
+    if not out:
+        raise ContractError("the inventory named no host")
+    return out
+
+
+def inventory_mismatches(
+    contract: dict[str, Any], inventory: dict[str, str]
+) -> list[str]:
+    """Say where the contract and the Proxmox inventory disagree.
+
+    The watchdog's host list is the contract; the deploy's is the inventory.
+
+    Args:
+        contract: A validated contract.
+        inventory: Address by host name, from parse_inventory().
+
+    Returns:
+        One sentence per disagreement, in name order; empty when they agree.
+
+    Author: Leif Naess
+    """
+    declared = contract["hosts"]
+    out = []
+    for name in sorted(set(declared) | set(inventory)):
+        if name not in declared:
+            out.append(f"{name}: in the inventory, not in the contract")
+        elif name not in inventory:
+            out.append(f"{name}: in the contract, not in the inventory")
+        else:
+            octet = inventory[name].rsplit(".", 1)[-1]
+            if octet != str(declared[name]["octet"]):
+                out.append(
+                    f"{name}: the inventory says .{octet}, "
+                    f"the contract .{declared[name]['octet']}"
+                )
+    return out
+
+
 def _host(contract: dict[str, Any], name: str) -> dict[str, Any]:
     try:
         return contract["hosts"][name]
@@ -547,12 +606,13 @@ def main(argv: list[str]) -> int:
         argv: Arguments after the program name.
 
     Returns:
-        0 on success, 2 when the contract or the probe answer cannot be judged.
+        0 on success; 1 when `inventory` finds a disagreement; 2 when the
+        contract, the probe answer or the inventory cannot be judged.
 
     Author: Leif Naess
     """
     ap = argparse.ArgumentParser(description="The per-host contract.")
-    ap.add_argument("command", choices=("hosts", "probe", "judge"))
+    ap.add_argument("command", choices=("hosts", "probe", "judge", "inventory"))
     ap.add_argument("host", nargs="?")
     ap.add_argument("--contract", default=str(DEFAULT_CONTRACT))
     ap.add_argument("--now", type=float, default=None)
@@ -562,6 +622,11 @@ def main(argv: list[str]) -> int:
         if ns.command == "hosts":
             for n, octet, user in hosts(contract):
                 print(f"{n}\t{octet}\t{user}")
+        elif ns.command == "inventory":
+            inventory = parse_inventory(sys.stdin.read())
+            bad = inventory_mismatches(contract, inventory)
+            print("; ".join(bad) if bad else f"{len(inventory)} hosts agree")
+            return 1 if bad else 0
         elif ns.host is None:
             raise ContractError(f"{ns.command} needs a host")
         elif ns.command == "probe":

@@ -53,6 +53,10 @@ AUTHOR_EXEMPT="${PREFLIGHT_AUTHOR_EXEMPT:-settings.json}"
 # goes red for reasons that are not its subject.
 AUTHOR_HOME="${PREFLIGHT_AUTHOR_HOME:-~/.claude}"
 MIN_HOSTS="${PREFLIGHT_MIN_HOSTS:-${FLEET_MIN_HOSTS:-5}}"
+# The watchdog's host list. The proxmox group compares it with the inventory.
+HOST_CONTRACT_FILE="${PREFLIGHT_HOST_CONTRACT_FILE:-${0:A:h}/host_contract.json}"
+# Here, not in the function: inside a zsh function $0 is the function's name.
+HOST_CONTRACT_PY="${0:A:h}/host_contract.py"
 
 typeset -a SSH
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
@@ -94,6 +98,10 @@ check() {
 # NOTE: only double quotes below. This is embedded in a single-quoted shell
 # string, so an escaped quote reaches Python as a literal backslash.
 fleet_hosts() {
+  # The tests' stand-in for the inventory; never set on a real run.
+  if [[ -n "${PREFLIGHT_FLEET_HOSTS:-}" ]]; then
+    print -r -- "$PREFLIGHT_FLEET_HOSTS"; return
+  fi
   (cd "$REPO_ROOT" && ansible-inventory --list 2>/dev/null) \
     | python3 -c 'import json,sys
 try:
@@ -104,6 +112,14 @@ except Exception as exc:
 hv = d.get("_meta", {}).get("hostvars", {})
 for h in d.get("claude_vms", {}).get("hosts", []):
     print(h + "=" + str(hv.get(h, {}).get("ansible_host", "?")))'
+}
+
+# contract_matches_inventory <hosts> — the watchdog watches the hosts in
+# host_contract.json, the deploy the hosts in the inventory. Two lists of one
+# fleet drift, and the watchdog would then stop watching a host nobody removed.
+contract_matches_inventory() {
+  print -r -- "$1" | python3 "$HOST_CONTRACT_PY" inventory \
+    --contract "$HOST_CONTRACT_FILE"
 }
 
 want() {
@@ -138,6 +154,8 @@ if want proxmox; then
   CHECKS=$((CHECKS + 1))
   if (( count >= MIN_HOSTS )); then
     row "PASS" "inventory resolves ($count hosts)" "${hosts:0:60}"
+    # Only on a resolved inventory: an empty one is the row above's finding.
+    check "contract matches inventory" contract_matches_inventory "$hosts"
   else
     FAILURES+=("inventory resolves")
     row "FAIL" "inventory resolves ($count hosts)" "below floor of $MIN_HOSTS — token or API down"
@@ -242,6 +260,7 @@ if (( ${#FAILURES} )); then
       "control-node .env")   print -r -- "  cp -n $(env_example_path) $(env_file_path)   # then make the two key lists agree" ;;
       "LAN prefix")          print -r -- "  printf '<first three octets>\\n' > $(lan_prefix_file) && chmod 600 $(lan_prefix_file)" ;;
       "proxmox token present") print -r -- "  # restore ~/.config/pve-token (Proxmox API token)" ;;
+      "contract matches inventory") print -r -- "  # make ansible/scripts/host_contract.json name the hosts: ansible-inventory --graph claude_vms" ;;
       "inventory resolves")  print -r -- "  export PROXMOX_VE_API_TOKEN=... # or restore ~/.config/pve-token" ;;
       "github ssh key"*)     print -r -- "  ssh-add ~/.ssh/id_ed25519 && ssh -T git@github.com" ;;
       "golden checkout clean") print -r -- "  git -C $GOLDEN_SRC status" ;;

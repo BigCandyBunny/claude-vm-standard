@@ -521,3 +521,53 @@ def test_the_cli_exits_nonzero_on_an_incomplete_probe(tmp_path, capsys, monkeypa
     rc = hc.main(["judge", "vm-222", "--contract", str(path)])
     assert rc == 2
     assert "END" in capsys.readouterr().err
+
+
+# --- the contract against the inventory (preflight) ---------------------------
+
+INVENTORY = "vm-222=192.0.2.22 vm-229=192.0.2.29 vm-428=192.0.2.28\n"
+
+
+def _inventory(text, tmp_path, monkeypatch):
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(CONTRACT))
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(text))
+    return hc.main(["inventory", "--contract", str(path)])
+
+
+def test_a_contract_that_matches_the_inventory_says_how_many_agree(
+    tmp_path, capsys, monkeypatch
+):
+    assert _inventory(INVENTORY, tmp_path, monkeypatch) == 0
+    assert capsys.readouterr().out.strip() == "3 hosts agree"
+
+
+def test_a_host_the_contract_lacks_is_named(tmp_path, capsys, monkeypatch):
+    text = INVENTORY.strip() + " vm-230=192.0.2.30\n"
+    assert _inventory(text, tmp_path, monkeypatch) == 1
+    assert "vm-230: in the inventory, not in the contract" in capsys.readouterr().out
+
+
+def test_a_host_the_inventory_lacks_is_named(tmp_path, capsys, monkeypatch):
+    text = "vm-222=192.0.2.22 vm-229=192.0.2.29\n"
+    assert _inventory(text, tmp_path, monkeypatch) == 1
+    assert "vm-428: in the contract, not in the inventory" in capsys.readouterr().out
+
+
+def test_an_octet_that_disagrees_is_named(tmp_path, capsys, monkeypatch):
+    text = "vm-222=192.0.2.23 vm-229=192.0.2.29 vm-428=192.0.2.28\n"
+    assert _inventory(text, tmp_path, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "vm-222: the inventory says .23, the contract .22" in out
+
+
+def test_an_empty_inventory_is_not_agreement(tmp_path, capsys, monkeypatch):
+    assert _inventory("\n", tmp_path, monkeypatch) == 2
+    assert "no host" in capsys.readouterr().err
+
+
+def test_an_inventory_line_without_an_address_is_refused(
+    tmp_path, capsys, monkeypatch
+):
+    assert _inventory("vm-222 vm-229=192.0.2.29\n", tmp_path, monkeypatch) == 2
+    assert "vm-222" in capsys.readouterr().err

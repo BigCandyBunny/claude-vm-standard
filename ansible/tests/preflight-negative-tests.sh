@@ -254,5 +254,27 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# The watchdog's host list is host_contract.json; the deploy's is the Proxmox
+# inventory. Two lists of one fleet drift unless something compares them, so
+# preflight does. PREFLIGHT_FLEET_HOSTS stands in for the inventory here.
+contract=$(mktemp)
+cat > "$contract" <<'JSON'
+{"hosts": {"vm-222": {"octet": 22, "user": "leif", "ports": [4002]},
+           "vm-428": {"octet": 28, "user": "leif", "reason": "dev host"}}}
+JSON
+run_case "a contract that matches the inventory passes" \
+  "PASS   contract matches inventory" 0 proxmox \
+  -- PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE="$contract" \
+     PREFLIGHT_FLEET_HOSTS="vm-222=192.0.2.22 vm-428=192.0.2.28"
+run_case "a host the contract lacks fails preflight, by name" \
+  "vm-230: in the inventory, not in the" 1 proxmox \
+  -- PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE="$contract" \
+     PREFLIGHT_FLEET_HOSTS="vm-222=192.0.2.22 vm-428=192.0.2.28 vm-230=192.0.2.30"
+run_case "an unreadable contract fails preflight" \
+  "FAIL   contract matches inventory" 1 proxmox \
+  -- PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE=/nonexistent-contract.json \
+     PREFLIGHT_FLEET_HOSTS="vm-222=192.0.2.22 vm-428=192.0.2.28"
+rm -f "$contract"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

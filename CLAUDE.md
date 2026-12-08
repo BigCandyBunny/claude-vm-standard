@@ -68,7 +68,7 @@ ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verif
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/vm_usage.py        # by hand, weekly while sizing: per-VM CPU (Proxmox RRD) and guest steal
 ansible/scripts/disk_check.py      # the watchdog's disk verdicts: VM roots, pve pools, orphaned backups
-ansible/scripts/host_contract.json # each VM's contract: ports, units, timers, containers; also the watchdog's host list
+ansible/scripts/host_contract.json # each VM's contract: ports, units, timers, containers; also the watchdog's host list; preflight compares it with the inventory
 ansible/scripts/host_contract.py   # builds each host's probe and judges its answer
 ansible/files/purge-caches.sh      # update.yml's monthly uv/apt/journal purge; prints what it freed
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
@@ -80,7 +80,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 526 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 536 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -111,11 +111,11 @@ ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell pla
 ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes digest must never stay silent
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
 ansible/tests/disk-check-tests.sh                      # 11 tests; the watchdog's disk wiring, offline via an SSH stub
-ansible/tests/purge-caches-tests.sh                    # 16 tests; the monthly cache purge, against stub binaries
+ansible/tests/purge-caches-tests.sh                    # 17 tests; the monthly cache purge, against stub binaries
 ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 43 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
-ansible/tests/preflight-negative-tests.sh              # 16 tests; preflight itself, against fixtures
+ansible/tests/preflight-negative-tests.sh              # 19 tests; preflight itself, against fixtures
 ansible/tests/insights-negative-tests.sh               # 25 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
 ansible/tests/env-file-tests.sh                        # 40 tests; the control node's .env and LAN prefix, the loader, the checks, no leaked address
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
@@ -125,7 +125,7 @@ ansible/tests/watchdog-golden-cron-tests.sh            # 13 tests; golden checko
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 python3 -m pytest ansible/tests/test_vm_usage.py      # 10 tests; the VM usage report's pure functions
 python3 -m pytest ansible/tests/test_disk_check.py    # 40 tests; disk fill and backup retention verdicts
-python3 -m pytest ansible/tests/test_host_contract.py # 47 tests; each host's contract: load, probe, judge
+python3 -m pytest ansible/tests/test_host_contract.py # 53 tests; each host's contract: load, probe, judge
 ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
 python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
 ```
