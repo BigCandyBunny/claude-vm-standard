@@ -47,7 +47,7 @@ print -r -- ""
 
 # --- 1. first run: no baseline, must pass and say so -----------------------
 rm -f "$TRADEFLOW_STATE"
-STUB_OUT='1215648|15660|2026-08-17 21:55:00+02|success'; STUB_RC=0
+STUB_OUT='1215648|15660|2026-08-17 21:55:00+02'; STUB_RC=0
 out=$(check_tradeflow_bars); rc=$?
 if (( rc == 0 )) && [[ "$out" == *"1215648"* && "$out" == *"15660"* && "$out" == *baseline* ]]; then
   ok "first run reports both counts and names itself a baseline ($out)"
@@ -65,7 +65,7 @@ fi
 # --- 3. a normal session: exactly one day of bars added --------------------
 # 78 five-minute bars x 27 symbols = 2106, and one daily bar each = 27. This is
 # the shape of a healthy Tuesday morning report.
-STUB_OUT='1217754|15687|2026-08-18 21:55:00+02|success'; STUB_RC=0
+STUB_OUT='1217754|15687|2026-08-18 21:55:00+02'; STUB_RC=0
 out=$(check_tradeflow_bars); rc=$?
 if (( rc == 0 )) && [[ "$out" == *"+2106"* && "$out" == *"+27"* ]]; then
   ok "a normal session reports the delta added ($out)"
@@ -76,7 +76,7 @@ fi
 # --- 4. a weekend: nothing added is NOT a failure --------------------------
 # The watchdog runs daily including Sunday. A check that fires every weekend is
 # a permanent false alarm, which is how real alerts get ignored.
-STUB_OUT='1217754|15687|2026-08-18 21:55:00+02|success'; STUB_RC=0
+STUB_OUT='1217754|15687|2026-08-18 21:55:00+02'; STUB_RC=0
 out=$(check_tradeflow_bars); rc=$?
 if (( rc == 0 )) && [[ "$out" == *"+0"* ]]; then
   ok "an unchanged count passes and shows +0 rather than staying silent ($out)"
@@ -85,7 +85,7 @@ else
 fi
 
 # --- 5. a count going BACKWARDS is data loss -------------------------------
-STUB_OUT='1000000|15687|2026-08-18 21:55:00+02|success'; STUB_RC=0
+STUB_OUT='1000000|15687|2026-08-18 21:55:00+02'; STUB_RC=0
 out=$(check_tradeflow_bars); rc=$?
 if (( rc != 0 )) && [[ "$out" == *"LOST"* ]]; then
   ok "bars_5min going backwards fails ($out)"
@@ -95,7 +95,7 @@ fi
 
 # --- 6. the same, for bars_daily ------------------------------------------
 printf '1217754 15687\n' > "$TRADEFLOW_STATE"
-STUB_OUT='1217754|100|2026-08-18 21:55:00+02|success'; STUB_RC=0
+STUB_OUT='1217754|100|2026-08-18 21:55:00+02'; STUB_RC=0
 out=$(check_tradeflow_bars); rc=$?
 if (( rc != 0 )); then
   ok "bars_daily going backwards fails ($out)"
@@ -103,17 +103,15 @@ else
   bad "daily regression" "rc=$rc out=$out"
 fi
 
-# --- 7. the nightly service itself failed ----------------------------------
-# Counts can sit still and look fine while the job that fills them is dead. .22
-# already runs its own coverage gate, so the watchdog asks it rather than
-# re-deriving a market calendar here.
-printf '1217754 15687\n' > "$TRADEFLOW_STATE"
-STUB_OUT='1217754|15687|2026-08-18 21:55:00+02|exit-code'; STUB_RC=0
-out=$(check_tradeflow_bars); rc=$?
-if (( rc != 0 )) && [[ "$out" == *"nightly FAILED"* ]]; then
-  ok "a failed nightly fails the check even when counts are intact ($out)"
+# --- 7. the nightly's own verdict is not this check's ----------------------
+# Whether tradeflow-lake-refresh ran and succeeded is the host contract's
+# finding (vm-222's user_timers), with the run's time and its error. Asking
+# systemd here as well made one fault two findings, and its text, which named
+# no run, merged two different faults into one REPEAT on 2026-12-08.
+if ! typeset -f check_tradeflow_bars | grep -q systemctl; then
+  ok "the bar check leaves the nightly's Result to the host contract"
 else
-  bad "service failed" "rc=$rc out=$out"
+  bad "one fact, one finding" "check_tradeflow_bars still asks systemctl"
 fi
 
 # --- 8. unreachable host must not read as zero -----------------------------
@@ -156,18 +154,6 @@ if grep -q "1217754 15687" "$TRADEFLOW_STATE"; then
   ok "a failed run leaves the previous baseline intact"
 else
   bad "baseline clobbered" "state=$(cat "$TRADEFLOW_STATE" 2>/dev/null)"
-fi
-
-# --- 12. an ABSENT service Result must fail, not skip ----------------------
-# The field is empty when the ssh hop cannot reach .22's user manager. Skipping
-# the verdict there would leave a check that passes without having looked.
-printf '1217754 15687\n' > "$TRADEFLOW_STATE"
-STUB_OUT='1217754|15687|2026-08-18 21:55:00+02|'; STUB_RC=0
-out=$(check_tradeflow_bars); rc=$?
-if (( rc != 0 )) && [[ "$out" == *"unreadable"* ]]; then
-  ok "an unreadable service Result fails rather than passing silently ($out)"
-else
-  bad "absent Result" "rc=$rc out=$out"
 fi
 
 print -r -- ""

@@ -157,6 +157,9 @@ notify "$(basename "$new_report")" "Claude insights ready" "open ~/.claude/usage
 # absence loudly rather than relying on this exit code.
 
 SUMMARIZER="${0:A:h}/insights_summary.py"
+# The same pinned interpreter as estate-watchdog.sh, for the same reason: launchd
+# hands this agent no useful PATH. tests/test_interpreter_pin.py keeps them equal.
+PY="${INSIGHTS_PY:-/opt/homebrew/bin/python3.13}"
 # The IP, not "vm-225": that name only exists inside the Proxmox dynamic
 # inventory, which this script never loads. Confirm with
 # `ansible-inventory --host vm-225` if Hermes ever moves.
@@ -167,7 +170,7 @@ push_summary() {
   [[ -f "$SUMMARIZER" ]] || { log "WARN: summarizer missing at $SUMMARIZER"; return 1; }
 
   local staged="$WORKDIR/insights-latest.md"
-  if ! /usr/bin/python3 "$SUMMARIZER" "$new_report" >"$staged" 2>"$WORKDIR/summary.err"; then
+  if ! "$PY" "$SUMMARIZER" "$new_report" >"$staged" 2>"$WORKDIR/summary.err"; then
     log "WARN: could not summarize the report: $(<"$WORKDIR/summary.err")"
     return 1
   fi

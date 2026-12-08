@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 466 checks in all:
+playbook, then the suites that need no fleet — 526 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -215,6 +215,8 @@ playbook, then the suites that need no fleet — 466 checks in all:
 | `test_insights_summary.py` | the At-a-Glance extractor |
 | `test_vm_usage.py` | the VM usage report: cores not fractions, steal since the last run, an empty source raises |
 | `test_disk_check.py` | the watchdog's disk verdicts: 80% a note, 90% a failure, backups of deleted or excluded guests, an empty source raises |
+| `test_interpreter_pin.py` | the watchdog and the insights runner pin the same absolute, versioned interpreter (`/opt/homebrew/bin/python3.13`) |
+| `test_host_contract.py` | each host's contract: a malformed declaration is refused by name, a probe cut short raises, two failed runs are two findings, a container that stays down is one |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
 | `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
@@ -225,6 +227,7 @@ playbook, then the suites that need no fleet — 466 checks in all:
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
 | `disk-check-tests.sh` | the watchdog's disk wiring: an unreachable VM or pve fails, one check per pve finding |
+| `host-contract-tests.sh` | the contract's wiring: hosts from the contract, an unreadable contract or host fails, a note stays a note |
 | `purge-caches-tests.sh` | the monthly cache purge: what it freed, nothing as an empty line, a failure named |
 | `vm-verify-tests.sh` | the weekly verify — the wrapper, the watchdog's reader, and one-run-one-finding |
 | `watchdog-findings-tests.sh` | NEW vs REPEAT, when a repeat can clear, and the self-clearing state file |
@@ -659,12 +662,25 @@ side announces its own absence rather than trusting bb's exit code.
 
 `no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 40 things across four
 hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
-backup mirror is fresh, the five default aios containers are running, `/health` answers, the Hermes gateway is active with the **right `HERMES_HOME`** and all its jobs
+backup mirror is fresh, `/health` answers, the Hermes gateway has the **right `HERMES_HOME`** and all its jobs
 present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
 not got. **Disk and backups** (since 2026-12-07, judged in `scripts/disk_check.py`): each fleet VM's
 root and each enabled pve storage is a note at 80% and a failure at 90%, and an inactive storage
 fails; backups of a VMID that is no longer a guest, and of an excluded guest beyond its newest, are a
 note that prints the `pvesm free` command. Nothing is deleted for you. It pushes the report to vm-225, where `hermes-watchdog-digest.sh` delivers it at 07:00 UTC.
+
+**Each host's contract** (since 2026-12-08, `scripts/host_contract.json`, judged in
+`scripts/host_contract.py`). Every VM declares what must be true on it: ports that listen, units
+that are active, timers whose last run is recent and succeeded, containers that run. A host that
+declares nothing says why. The watchdog sends each host one probe over ssh and judges the answer
+live; every host is also swept for failed units nobody declared, which are a note. A failed timer
+names its run's start time and its innermost error, so a new failed run is a NEW finding even when
+the error repeats. A probe that does not reach its `END` marker is a failure, never a clean host.
+The file is also the watchdog's host list: retiring a VM is one entry removed there.
+
+Added after 2026-12-08: IB Gateway on vm-222 had been down since Sunday's 07:45 auto-restart, no
+check looked at it, and the one vm-222 check, which read the nightly's last `Result`, reported the
+new fault as a three-day-old repeat of a different one because its text had not changed.
 
 Deploy it the same way as the insights report. **The agent runs the script straight from this
 checkout** — there is no copy step, so a `git pull` is the whole deploy:
@@ -1107,9 +1123,11 @@ The second is the one that matters: a fleet that stops updating *together* holds
 aligned at any age, which is what hid the 2026-08-24 and 2026-09-21 stalls until the upstream check
 existed. A manifest that cannot be read is a failed check, never a passing one.
 
-**A check is only as wide as its host list.** The watchdog's `CLAUDE_HOSTS` is hardcoded on purpose —
-launchd hands the agent neither `ansible` on `PATH` nor a Proxmox token — so compare it against
-`ansible-inventory --graph claude_vms` whenever the tag changes.
+**A check is only as wide as its host list.** The watchdog's `CLAUDE_HOSTS` comes from
+`scripts/host_contract.json`, not the inventory, on purpose — launchd hands the agent neither
+`ansible` on `PATH` nor a Proxmox token — so compare that file against
+`ansible-inventory --graph claude_vms` whenever the tag changes. An unreadable contract fails the
+run's contract section and leaves the version check failing, never passing over no hosts.
 
 ### The weekly verify wrapper
 

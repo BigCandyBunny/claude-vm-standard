@@ -14,8 +14,9 @@ beyond its newest. Both are notes, never failures, and nothing here deletes:
 removing a backup is irreversible, so the note prints the command and a human
 runs it. Protected backups are never counted.
 
-Runs under the system /usr/bin/python3 on bb (3.9), stdlib only, for the same
-reason as inventory/proxmox_tag.py: launchd hands the watchdog no virtualenv.
+Runs under the watchdog's pinned /opt/homebrew/bin/python3.13 on bb, stdlib
+only, for the same reason as inventory/proxmox_tag.py: launchd hands the
+watchdog no virtualenv.
 
 Author: Leif Naess
 """
