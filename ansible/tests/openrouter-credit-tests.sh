@@ -19,6 +19,7 @@ FAIL=0
 
 VM225="leif@192.0.2.25"
 OR_MIN_CREDIT=2
+PY="${PY:-python3}"
 
 eval "$(sed -n '/^check_openrouter_credit() {/,/^}/p' "$WATCHDOG")"
 typeset -f check_openrouter_credit >/dev/null || {

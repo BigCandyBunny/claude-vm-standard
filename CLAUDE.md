@@ -68,9 +68,11 @@ ansible/scripts/vm-verify.sh         # launchd (no.justresults.vm-verify); verif
 ansible/scripts/estate-watchdog.sh   # launchd (no.justresults.estate-watchdog); ~40 checks across 4 hosts
 ansible/scripts/vm_usage.py        # by hand, weekly while sizing: per-VM CPU (Proxmox RRD) and guest steal
 ansible/scripts/disk_check.py      # the watchdog's disk verdicts: VM roots, pve pools, orphaned backups
+ansible/scripts/host_contract.json # each VM's contract: ports, units, timers, containers; also the watchdog's host list
+ansible/scripts/host_contract.py   # builds each host's probe and judges its answer
 ansible/files/purge-caches.sh      # update.yml's monthly uv/apt/journal purge; prints what it freed
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
-ansible/tests/                       # 25 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 34 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -78,7 +80,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 466 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 526 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -123,6 +125,9 @@ ansible/tests/watchdog-golden-cron-tests.sh            # 13 tests; golden checko
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
 python3 -m pytest ansible/tests/test_vm_usage.py      # 10 tests; the VM usage report's pure functions
 python3 -m pytest ansible/tests/test_disk_check.py    # 40 tests; disk fill and backup retention verdicts
+python3 -m pytest ansible/tests/test_host_contract.py # 47 tests; each host's contract: load, probe, judge
+ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
+python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:

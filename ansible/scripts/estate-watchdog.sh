@@ -93,25 +93,17 @@ PLAUSIBLE_BEACON="${WATCHDOG_PLAUSIBLE_BEACON:-/js/script.tagged-events.outbound
 # launchd hands this agent almost no environment.
 PLAUSIBLE_TOKEN_FILE="${WATCHDOG_PLAUSIBLE_TOKEN_FILE:-$HOME/.config/plausible-token}"
 
-# Hosts carrying the Claude standard. Hardcoded rather than read from the
-# Proxmox inventory on purpose: that needs an API token and ansible on PATH,
-# neither of which launchd hands this agent, and a watchdog that cannot run is
-# worse than one that needs an edit when the fleet changes.
-typeset -a CLAUDE_HOSTS
-#
-# The cost of hardcoding is that this list can fall behind the tag it mirrors,
-# and it had: .23 (vm-423) joined claude_vms and was checked by nobody here
-# until 2026-08-24, while `claude-update.yml` had been updating it all along.
-# Compare against `ansible-inventory --graph claude_vms` when the fleet changes.
-if [[ -n "${WATCHDOG_CLAUDE_HOSTS:-}" ]]; then
-  CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS})
-else
-  # .30 left 2026-12-07: n8n (vm-230) retired, the VM stopped.
-  # .21 left 2026-12-07: predictive-failure-agent moved to Coolify on vm-229, vm-421 stopped.
-  # .20 left 2026-12-07: the AIS-OS cockpit moved to vm-225 (:8443), vm-420 stopped.
-  # .23 left 2026-12-07: vm-423 (fin) retired, its notebooks moved to vm-428.
-  CLAUDE_HOSTS=(${LAN_PREFIX:-}.{22,24,25,28,29})
-fi
+# The per-host contract, and the host list it carries: see check_host_contract.
+HOST_CONTRACT="${WATCHDOG_HOST_CONTRACT:-${0:A:h}/host_contract.py}"
+HOST_CONTRACT_FILE="${WATCHDOG_HOST_CONTRACT_FILE:-${0:A:h}/host_contract.json}"
+
+# Hosts carrying the Claude standard: the contract's hosts, one list instead of
+# two. Compare the contract against `ansible-inventory --graph claude_vms` when
+# the fleet changes. An unreadable contract leaves this empty, and both the
+# contract section and check_claude_versions then fail rather than pass over no
+# hosts.
+typeset -a CLAUDE_HOSTS CONTRACT_HOSTS
+CONTRACT_ERROR=""
 # Floor for OpenRouter account credit, in dollars. The budget cap is ACCOUNT
 # level, so exhausting it stops aios and Hermes together -- GLM has been the
 # PRIMARY for both since 2026-08-14, not a fallback. $2 is roughly days of
@@ -215,10 +207,12 @@ FINDINGS="${WATCHDOG_FINDINGS:-$HOME/.estate-watchdog-findings}"
 # repo, which is the copy; commit fff0c17 fixed a check that confused the two.
 AGENT_DIR="${WATCHDOG_AGENT_DIR:-$HOME/Library/LaunchAgents}"
 # Absolute, for the same reason as GH: launchd hands this agent
-# PATH=/usr/bin:/bin:/usr/sbin:/sbin. Stdlib only (plistlib), so it runs under
-# the system interpreter on bb and on the Linux CI runner alike — same
-# constraint, and the same reason, as inventory/proxmox_tag.py.
-PY="${WATCHDOG_PY:-/usr/bin/python3}"
+# PATH=/usr/bin:/bin:/usr/sbin:/sbin. Versioned, so a `brew upgrade` to a newer
+# minor cannot change the interpreter under the job. Was Apple's /usr/bin/python3
+# (3.9, past end of life) until 2026-12-08. The helpers stay stdlib only, so the
+# Linux CI runner runs them under its own python3. insights-report.sh pins the
+# same one; tests/test_interpreter_pin.py fails if the two disagree.
+PY="${WATCHDOG_PY:-/opt/homebrew/bin/python3.13}"
 
 # Agents that also write a status file which a check of its own reads. For these
 # the FILE is the verdict and launchd's exit code is corroboration, because two
@@ -694,7 +688,7 @@ check_openrouter_credit() {
     return 1
   }
 
-  out=$(printf '%s' "$json" | python3 -c '
+  out=$(printf '%s' "$json" | "$PY" -c '
 import json, sys
 floor = float(sys.argv[1])
 try:
@@ -949,23 +943,21 @@ check_hermes_cron_jobs() {
 #
 # The verdict does not re-derive a market calendar: an unchanged count is normal
 # every weekend and every holiday, and a check that fires on those is a
-# permanent false alarm. It asks .22's own unit for its last Result instead,
-# because refresh_lake.py already runs the coverage gate against IBKR's trading
-# hours and is a better oracle than anything reconstructible here.
+# permanent false alarm. Whether the nightly ran and passed refresh_lake.py's
+# coverage gate is vm-222's contract (user_timers), which names the run and its
+# error; this check only says what the lake holds and lost.
 #
 # Reference numbers: one regular session is 78 five-minute bars x 27 symbols =
 # 2106, plus 27 daily bars. Measured on the 2026-08-17 run.
 
 check_tradeflow_bars() {
-  local raw min5 daily last svc prev p5 pd d5 dd
+  local raw min5 daily last prev p5 pd d5 dd
 
   raw=$("${SSH[@]}" "$VM222" '
-    export XDG_RUNTIME_DIR=/run/user/$(id -u)
     m=$(sudo -u postgres psql -d tradeflow -Atc "SELECT count(*) FROM bars_5min" 2>/dev/null)
     d=$(sudo -u postgres psql -d tradeflow -Atc "SELECT count(*) FROM bars_daily" 2>/dev/null)
     t=$(sudo -u postgres psql -d tradeflow -Atc "SELECT max(timestamp) FROM bars_5min" 2>/dev/null)
-    s=$(systemctl --user show tradeflow-lake-refresh.service -p Result --value 2>/dev/null)
-    printf "%s|%s|%s|%s\n" "$m" "$d" "$t" "$s"
+    printf "%s|%s|%s\n" "$m" "$d" "$t"
   ' 2>/dev/null) || {
     print -r -- "cannot reach $VM222 or the query failed — no counts read"
     return 1
@@ -973,7 +965,7 @@ check_tradeflow_bars() {
 
   min5="${raw%%|*}"; raw="${raw#*|}"
   daily="${raw%%|*}"; raw="${raw#*|}"
-  last="${raw%%|*}"; svc="${raw#*|}"
+  last="${raw%%|*}"
 
   # Absence must never read as zero. An empty psql result and a genuine count of
   # 0 are different facts, and the .26 exporter spent ten months proving that a
@@ -1000,22 +992,83 @@ check_tradeflow_bars() {
 
   print -r -- "$min5 $daily" > "$TRADEFLOW_STATE"
 
-  # Counts can sit still and look fine while the job that fills them is dead, so
-  # the unit's own verdict is part of this one rather than a separate line.
-  # An ABSENT Result is a failure, not a skip. If the ssh hop cannot reach the
-  # user manager the field comes back empty, and treating that as "fine" would
-  # rebuild the exact hole this check exists to close.
-  if [[ "$svc" != "success" ]]; then
-    print -r -- "the nightly FAILED on .22 (Result=${svc:-unreadable}) — $min5 min5, $daily daily, last bar ${last:-none}"
-    return 1
-  fi
-
   if [[ "${p5:-}" == <-> && "${pd:-}" == <-> ]]; then
     print -r -- "$min5 min5 (+$d5) · $daily daily (+$dd) · last bar ${last:-none}"
   else
     print -r -- "$min5 min5 · $daily daily · last bar ${last:-none} (baseline, no previous run to compare)"
   fi
   return 0
+}
+
+# --- the fleet: each host's contract -----------------------------------------
+#
+# scripts/host_contract.json declares, per VM, the ports that must listen, the
+# units that must be active, the timers whose last run must be recent and
+# successful, and the containers that must run. host_contract.py builds one
+# probe per host, which runs here over ssh, and judges its answer. Live state,
+# read every morning, rather than a record of a past run, and every host is
+# swept for failed units nobody declared.
+#
+# Why: on 2026-12-08 IB Gateway on vm-222 had been down since Sunday 07:45 and
+# nothing here looked at it. The only vm-222 check read the nightly's last
+# Result, and its text, which named no run, carried a new fault as a 3-day-old
+# REPEAT of a different one. A failed timer's evidence now names its run, so a
+# new failed run is a NEW finding.
+#
+# The contract is also the host list. It is read from the repo, not from the
+# Proxmox inventory, for the reason CLAUDE_HOSTS always was: that needs an API
+# token and ansible on PATH, and a watchdog that cannot run is worse than one
+# that needs an edit. The edit is now one line of data in one file.
+
+# load_contract_hosts — fill CONTRACT_HOSTS with "name|user@ip", or set
+# CONTRACT_ERROR and return 1. Empty is never a valid answer.
+load_contract_hosts() {
+  local out n o u
+  CONTRACT_HOSTS=()
+  CONTRACT_ERROR=""
+  out=$("$PY" "$HOST_CONTRACT" hosts --contract "$HOST_CONTRACT_FILE" 2>&1) || {
+    CONTRACT_ERROR="${out#host_contract: }"
+    return 1
+  }
+  while IFS=$'\t' read -r n o u; do
+    [[ -n "$n" ]] && CONTRACT_HOSTS+=("$n|$u@${LAN_PREFIX:-}.$o")
+  done <<<"$out"
+  (( ${#CONTRACT_HOSTS[@]} > 0 )) || { CONTRACT_ERROR="it names no host"; return 1; }
+}
+
+# check_host_contract <name> <user@ip> — one check() per verdict the judge
+# prints. Called directly, never in $(...), because check() appends to FAILURES.
+# A probe that cannot be built, cannot reach the host or comes back incomplete
+# is one failure naming the host: never a host with nothing wrong.
+check_host_contract() {
+  local name="$1" target="$2" script raw out verdict label evidence first
+  script=$("$PY" "$HOST_CONTRACT" probe "$name" --contract "$HOST_CONTRACT_FILE" 2>&1) || {
+    check "$name contract" disk_verdict fail "cannot build the probe: ${script#host_contract: }"
+    return
+  }
+  raw=$(print -r -- "$script" | "${SSH[@]}" "$target" bash -s 2>&1)
+  out=$(print -r -- "$raw" | "$PY" "$HOST_CONTRACT" judge "$name" --contract "$HOST_CONTRACT_FILE" 2>&1) || {
+    first=$(print -r -- "$raw" | head -1)
+    check "$name contract" disk_verdict fail "no complete answer from $target (${out#host_contract: }): ${first:0:120}"
+    return
+  }
+  while IFS=$'\t' read -r verdict label evidence; do
+    [[ -n "$label" ]] && check "$label" disk_verdict "$verdict" "$evidence"
+  done <<<"$out"
+}
+
+# check_host_contracts — the section: every host in the contract, or one
+# failure saying none was checked.
+check_host_contracts() {
+  local h
+  if (( ${#CONTRACT_HOSTS[@]} == 0 )); then
+    check "host contract" disk_verdict fail \
+      "no host checked: ${HOST_CONTRACT_FILE:t} did not load (${CONTRACT_ERROR:-no reason given})"
+    return
+  fi
+  for h in "${CONTRACT_HOSTS[@]}"; do
+    check_host_contract "${h%%|*}" "${h#*|}"
+  done
 }
 
 check_fleet_verify() {
@@ -1337,11 +1390,15 @@ run_checks() {
   check_pve_disk
 
   print -r -- ""
-  print -r -- "## vm-222 — trade-flow nightly"
+  print -r -- "## fleet — each host's contract (scripts/host_contract.json)"
+  check_host_contracts
+
+  print -r -- ""
+  print -r -- "## vm-222 — trade-flow lake"
   # Totals AND the delta: the number that matters is what last night ADDED, not
-  # what exists. One regular session is 2106 min5 bars and 27 daily across the
-  # 27-symbol universe.
-  check "market data ingested" check_tradeflow_bars
+  # what exists. Whether the nightly ran and succeeded is the contract's line
+  # above (vm-222 tradeflow-lake-refresh), with the run's time and its error.
+  check "bars in the lake" check_tradeflow_bars
 
   print -r -- ""
   print -r -- "## bb — the control node's .env"
@@ -1387,16 +1444,10 @@ run_checks() {
 
   print -r -- ""
   print -r -- "## vm-229 — aios"
-  # NOT aios-caddy: it sits behind `profiles: [caddy]` in docker-compose.yml,
-  # so `docker compose up` never starts it and its absence is correct. The
-  # container that used to linger here was a stale object from a one-off
-  # --profile run on 2026-04-08 that failed to bind 443 (tailscaled already
-  # holds it on the tailnet address) and never ran again. Checking an opt-in
-  # service is a permanent false alarm, which is how real alerts get ignored.
-  for c in aios-app aios-postgres aios-redis aios-celery-worker aios-celery-beat; do
-    check "$c running" "${SSH[@]}" "$AIOS_HOST" \
-      "test \"\$(docker inspect -f '{{.State.Running}}' $c 2>/dev/null)\" = true || { docker inspect -f '{{.State.Status}}: {{.State.Error}}' $c 2>/dev/null | head -c 120; exit 1; }"
-  done
+  # Its five containers are vm-229's contract (scripts/host_contract.json). NOT
+  # aios-caddy: it sits behind `profiles: [caddy]` in docker-compose.yml, so
+  # `docker compose up` never starts it and its absence is correct; checking an
+  # opt-in service is a permanent false alarm.
   check "aios /health" "${SSH[@]}" "$AIOS_HOST" \
     "test \"\$(curl -s --max-time 10 http://127.0.0.1:$AIOS_PORT/health)\" = '{\"status\":\"ok\"}'"
   check "backup ran and verified" "${SSH[@]}" "$AIOS_HOST" \
@@ -1441,7 +1492,7 @@ run_checks() {
 
   print -r -- ""
   print -r -- "## vm-225 — hermes"
-  check "gateway active" "${SSH[@]}" "$VM225" 'systemctl --user is-active hermes-gateway >/dev/null'
+  # hermes-gateway being active is vm-225's contract (scripts/host_contract.json).
   # The regression that took Telegram down: a restart silently repoints this.
   check "gateway HERMES_HOME is the real one" "${SSH[@]}" "$VM225" \
     'grep -q "HERMES_HOME=/home/leif/projects/hermes" ~/.config/systemd/user/hermes-gateway.service'
@@ -1546,6 +1597,16 @@ if (( IF_MISSED )); then
   fi
   wait_for_network ||
     print -r -- "[$catchup_stamp] catch-up: no answer from $VM225 within ${WATCHDOG_BOOT_WAIT:-300}s — running anyway, the failures below are real"
+fi
+
+# --- the hosts -------------------------------------------------------------
+
+# A failure here is reported by check_host_contracts, inside the run.
+load_contract_hosts
+if [[ -n "${WATCHDOG_CLAUDE_HOSTS:-}" ]]; then
+  CLAUDE_HOSTS=(${=WATCHDOG_CLAUDE_HOSTS})
+else
+  for h in "${CONTRACT_HOSTS[@]}"; do CLAUDE_HOSTS+=("${${h#*|}#*@}"); done
 fi
 
 # --- report ----------------------------------------------------------------

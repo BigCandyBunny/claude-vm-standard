@@ -1,0 +1,44 @@
+{
+  "hosts": {
+    "vm-222": {
+      "octet": 22,
+      "user": "leif",
+      "ports": [4002, 5432, 6379],
+      "system_units": ["postgresql@16-main", "redis-server"],
+      "user_units": ["tradeflow-recon"],
+      "user_timers": {"tradeflow-lake-refresh": 60, "yolo-daily": 26}
+    },
+    "vm-224": {
+      "octet": 24,
+      "user": "leif",
+      "ports": [9000],
+      "system_units": ["postgresql@16-jesse_db"],
+      "containers": ["jesse", "postgres", "redis"]
+    },
+    "vm-225": {
+      "octet": 25,
+      "user": "leif",
+      "ports": [8443, 8765],
+      "system_units": ["cockpit-tunnel", "ollama", "postgresql@16-main", "tailscaled"],
+      "user_units": ["hermes-gateway", "hermes-dashboard", "hermes-cockpit-shim"],
+      "containers": ["pgvector-db"]
+    },
+    "vm-428": {
+      "octet": 28,
+      "user": "leif",
+      "reason": "the dvlp host: nothing on it runs unattended since AIOS moved to vm-229 on 2026-12-07"
+    },
+    "vm-229": {
+      "octet": 29,
+      "user": "leif",
+      "ports": [80, 443, 8000, 8010, 8020],
+      "containers": [
+        "aios-app", "aios-celery-worker", "aios-celery-beat", "aios-postgres", "aios-redis",
+        "coolify", "coolify-db", "coolify-redis", "coolify-proxy", "coolify-sentinel",
+        "plausible-du0mtnxr33xkj211ktkddk8x",
+        "plausible_db-du0mtnxr33xkj211ktkddk8x",
+        "plausible_events_db-du0mtnxr33xkj211ktkddk8x"
+      ]
+    }
+  }
+}
