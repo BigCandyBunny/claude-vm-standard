@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 537 checks in all:
+playbook, then the suites that need no fleet — 545 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -219,7 +219,7 @@ playbook, then the suites that need no fleet — 537 checks in all:
 | `test_host_contract.py` | each host's contract: a malformed declaration is refused by name, a probe cut short raises, two failed runs are two findings, a container that stays down is one |
 | `test_lazy_lock.py` | the LazyVim lock is held: the commit compare, and a restore that repeats until it holds |
 | `test_merge_settings.py` | the settings merge and prune, and the deploy's own tasks run against a fixture |
-| `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms |
+| `test_deploy_floor.py` | the deploy refuses a fleet of fewer than `FLEET_MIN_HOSTS` (5) claude_vms, or one that disagrees with `host_contract.json` |
 | `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, `--check` names what it would add, verify asserts the URL |
 | `test_verify_sshself_smoke.py` | verify fires `guard.py sshself` on the VM (refuses 127.0.0.1 and its hostname, allows a forwarded port) and finds the `stop` mode; run here against a real and a stale guard |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
@@ -1128,8 +1128,9 @@ existed. A manifest that cannot be read is a failed check, never a passing one.
 `scripts/host_contract.json`, not the inventory, on purpose — launchd hands the agent neither
 `ansible` on `PATH` nor a Proxmox token. Preflight's `proxmox` group compares the two (since
 2026-12-08, `contract matches inventory`): a host in one and not the other, or an octet that
-disagrees, is a `FAIL` naming the host. Only preflight refuses: the deploy does not run preflight,
-so a newly tagged VM goes unwatched until preflight is next run by hand. An unreadable contract fails the
+disagrees, is a `FAIL` naming the host. The deploy's first play runs the same comparison and
+refuses to deploy on any disagreement, so a newly tagged VM cannot be deployed to before the
+watchdog watches it. An unreadable contract fails the
 run's contract section and leaves the version check failing, never passing over no hosts.
 
 ### The weekly verify wrapper
