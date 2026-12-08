@@ -80,7 +80,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 541 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 545 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -104,7 +104,7 @@ python3 -m pytest ansible/tests/test_proxmox_tag.py    # 25 tests; see §4
 ansible/tests/negative-tests.sh                        # 27 tests; breaks a fixture, asserts verify catches it
 python3 -m pytest ansible/tests/test_merge_settings.py # 28 tests; the settings merge, the prune, and the play's wiring
 python3 -m pytest ansible/tests/test_deploy_mirror.py  # 3 tests; the skills mirror: removals reported, synced/ left alone
-python3 -m pytest ansible/tests/test_deploy_floor.py   # 9 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms, or a contract mismatch
+python3 -m pytest ansible/tests/test_deploy_floor.py   # 13 tests; the deploy refuses fewer than FLEET_MIN_HOSTS claude_vms, or a contract mismatch
 python3 -m pytest ansible/tests/test_deploy_mcp.py     # 6 tests; the user-scope MCP servers: deploy and verify agree
 python3 -m pytest ansible/tests/test_verify_sshself_smoke.py # 3 tests; verify fires guard.py sshself and finds the stop mode
 ansible/tests/shell-negative-tests.sh                  # 15 tests; the shell play, the ssh account, the pin agreement
