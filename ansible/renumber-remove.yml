@@ -1,0 +1,270 @@
+---
+# LAN renumbering, phase 4 (docs/plans/lan-renumber-plan.md): remove the old
+# address from a VM. Phase 3 left /etc/netplan/10-lan.yaml holding <new>.N and
+# <old>.N with gateway and DNS on <new>.1; this play drops <old>.N from it and
+# turns DHCP off where it is on (vm-224 only, decided 2026-12-08: every fleet VM
+# is static, and since phase 3 the lease added no route and no DNS). It then
+# deletes the ufw rules that name the old prefix (6 on vm-222, 1 on vm-225),
+# whose <new> copies phase 3 added.
+#
+# Safety: as in phase 3, a transient systemd timer restores the previous
+# 10-lan.yaml after 180 s unless the host routes through <new>.1, resolves a name
+# through it, fetches over HTTPS, and the control node reaches it on <new>:22.
+# The rollback is armed before the file is written, so a failed write or
+# `netplan generate` is undone too. A run refuses while a rollback is pending,
+# and the disarm proves the rollback has not already restored the file. The ufw
+# step runs only after that, and changes nothing the rollback would need.
+#
+# Prefixes: ~/.config/lan-prefix (new) and ~/.config/lan-prefix.old. Neither is
+# written into this repo. Pipe the output through a mask: it prints addresses.
+#
+# Run:  cd ansible && ansible-playbook renumber-remove.yml --limit vm-428
+- name: Remove the old address
+  hosts: claude_vms
+  serial: 1
+  become: true
+  gather_facts: true
+
+  vars:
+    new_prefix: "{{ lookup('file', lookup('env', 'HOME') ~ '/.config/lan-prefix') | trim }}"
+    old_prefix: "{{ lookup('file', lookup('env', 'HOME') ~ '/.config/lan-prefix.old') | trim }}"
+    octet: "{{ inventory_hostname[-2:] | int }}"
+    new_addr: "{{ new_prefix }}.{{ octet }}"
+    old_addr: "{{ old_prefix }}.{{ octet }}"
+    new_gw: "{{ new_prefix }}.1"
+    iface: "{{ ansible_default_ipv4.interface }}"
+    lan_file: /etc/netplan/10-lan.yaml
+    backup_dir: /root/netplan-pre-phase4
+    rollback_unit: renumber-rollback
+    rollback_after: 180
+
+  tasks:
+    - name: Prefixes are sane and the host is in the phase 3 state
+      ansible.builtin.assert:
+        that:
+          - new_prefix is match('^10\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - old_prefix is match('^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - new_prefix != old_prefix
+          - new_addr in ansible_all_ipv4_addresses
+          - ansible_default_ipv4.gateway == new_gw
+          - ansible_host == new_addr
+        fail_msg: >-
+          Not in the phase 3 state (new address, new gateway, inventory on the new address)
+          or prefix files wrong; stop.
+
+    # A pending rollback means an earlier run did not finish its checks: the
+    # file on disk is then unproven, and judging "already done" from it would
+    # go green just before the timer restores the phase 3 config.
+    # SubState, not is-active: an elapsed timer stays "active (elapsed)".
+    - name: No rollback is pending
+      ansible.builtin.command: systemctl show -p SubState --value {{ rollback_unit }}.timer
+      register: pending
+      changed_when: false
+      failed_when: pending.rc != 0 or pending.stdout | trim in ['waiting', 'running']
+      check_mode: false
+
+    - name: Read the LAN config phase 3 wrote
+      ansible.builtin.slurp:
+        src: "{{ lan_file }}"
+      register: lan_raw
+
+    - name: Parse it
+      ansible.builtin.set_fact:
+        cur_if: "{{ (lan_raw.content | b64decode | from_yaml).network.ethernets[iface] }}"
+
+    - name: Build the config without the old address and without DHCP
+      ansible.builtin.set_fact:
+        new_if: >-
+          {{ cur_if
+             | dict2items | rejectattr('key', 'equalto', 'dhcp4-overrides') | items2dict
+             | combine({'addresses': cur_if.addresses | reject('match', '^' ~ (old_prefix | regex_escape) ~ '\.') | list})
+             | combine({'dhcp4': false} if cur_if.dhcp4 | default(false) | bool else {}) }}
+
+    - name: The new config keeps exactly the new address
+      ansible.builtin.assert:
+        that:
+          - new_if.addresses == [new_addr ~ '/24']
+          - new_if.routes | default([]) | selectattr('via', 'defined') | map(attribute='via') | list == [new_gw]
+        fail_msg: "Unexpected LAN config shape; stop and read {{ lan_file }}."
+
+    - name: Remove
+      when: new_if != cur_if
+      block:
+        - name: Back up the LAN config
+          ansible.builtin.shell: |
+            set -e
+            mkdir -p {{ backup_dir }}
+            chmod 700 {{ backup_dir }}
+            cp -p {{ lan_file }} {{ backup_dir }}/
+          changed_when: true
+
+        - name: Write the rollback script
+          ansible.builtin.copy:
+            dest: "{{ backup_dir }}/rollback.sh"
+            mode: "0700"
+            content: |
+              #!/bin/sh
+              # Restore the phase 3 LAN config (both addresses).
+              cp -p {{ backup_dir }}/10-lan.yaml {{ lan_file }}
+              netplan apply
+
+        # An elapsed timer or a failed service from an earlier run would make
+        # systemd-run refuse the unit name.
+        - name: Clear any units left from an earlier run
+          ansible.builtin.shell: |
+            systemctl stop {{ rollback_unit }}.timer
+            systemctl reset-failed {{ rollback_unit }}.timer {{ rollback_unit }}.service
+          failed_when: false
+          changed_when: false
+
+        - name: Arm the rollback
+          ansible.builtin.command: >-
+            systemd-run --unit={{ rollback_unit }} --on-active={{ rollback_after }}
+            {{ backup_dir }}/rollback.sh
+          changed_when: true
+
+        - name: Write the LAN config with the new address only
+          ansible.builtin.copy:
+            dest: "{{ lan_file }}"
+            mode: "0600"
+            owner: root
+            group: root
+            content: |
+              # The LAN config, owned by claude-vm-standard (docs/plans/lan-renumber-plan.md).
+              # Phase 4 removed the old address. cloud-init's network rendering is off.
+              {{ {'network': {'version': 2, 'ethernets': {iface: new_if}}} | to_nice_yaml(indent=2) }}
+
+        - name: Validate
+          ansible.builtin.command: netplan generate
+          changed_when: false
+
+        - name: Run netplan apply
+          ansible.builtin.command: netplan apply
+          async: 60
+          poll: 5
+          changed_when: true
+
+        # networkd may keep an address it no longer configures (a DHCP lease,
+        # or a static address it is not told to drop). The file no longer holds
+        # one, so a reboot would not bring it back; remove it now.
+        - name: Old-prefix addresses still on the interface
+          ansible.builtin.shell: |
+            set -o pipefail
+            ip -4 -o addr show dev {{ iface }} | awk '{print $4}' | grep -F '{{ old_prefix }}.' || true
+          args:
+            executable: /bin/bash
+          register: leftover
+          changed_when: false
+          check_mode: false
+
+        - name: Remove them
+          ansible.builtin.command: ip addr del {{ item }} dev {{ iface }}
+          loop: "{{ leftover.stdout_lines }}"
+          changed_when: true
+
+        - name: Default route is via the new gateway
+          ansible.builtin.command: ip -4 route show default
+          register: route
+          changed_when: false
+          failed_when: route.stdout_lines | length != 1 or ('via ' ~ new_gw ~ ' ') not in route.stdout
+
+        - name: Names resolve through the new gateway
+          ansible.builtin.command: resolvectl query --legend=no github.com
+          register: dns
+          changed_when: false
+          retries: 3
+          delay: 3
+          until: dns.rc == 0
+
+        - name: HTTPS works through the new gateway
+          ansible.builtin.command: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://github.com
+          register: https
+          changed_when: false
+          failed_when: https.stdout not in ['200', '301', '302']
+
+        - name: The control node reaches the host on the new address
+          ansible.builtin.wait_for:
+            host: "{{ new_addr }}"
+            port: 22
+            timeout: 30
+          delegate_to: localhost
+          become: false
+
+        - name: Disarm the rollback
+          ansible.builtin.command: systemctl stop {{ rollback_unit }}.timer
+          changed_when: true
+
+        # If the checks ran past the timer, the rollback has already copied the
+        # phase 3 file back, and stopping an elapsed timer still exits 0.
+        - name: Read the LAN config after the disarm
+          ansible.builtin.slurp:
+            src: "{{ lan_file }}"
+          register: lan_after
+
+        - name: The rollback did not fire
+          ansible.builtin.assert:
+            that:
+              - (lan_after.content | b64decode | from_yaml).network.ethernets[iface] == new_if
+            fail_msg: "The rollback restored the phase 3 config before the disarm; rerun the play."
+          when: not ansible_check_mode
+
+    # Nothing in the standard installs ufw, so a host without it has no rule
+    # to delete.
+    - name: Ufw is installed
+      ansible.builtin.command: sh -c 'command -v ufw'
+      register: has_ufw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # Captured first, so a failing ufw fails the task instead of reading as no
+    # rules; `|| true` then absorbs only grep's no-match.
+    - name: Ufw rules naming the old prefix
+      ansible.builtin.shell: |
+        set -o pipefail
+        out=$(ufw show added) || exit 2
+        printf '%s\n' "$out" | grep -F '{{ old_prefix }}.' | grep '^ufw ' || true
+      args:
+        executable: /bin/bash
+      register: old_rules
+      changed_when: false
+      check_mode: false
+      when: has_ufw.rc == 0
+
+    # `ufw show added` prints each rule as the command that added it, so
+    # `ufw delete <rule>` removes exactly that rule, without rule numbers that
+    # shift after every delete. The comment is dropped: a rule is matched by
+    # what it allows, not by its label. A `ufw route` rule would need
+    # `ufw route delete`; none names the old prefix, and if one did the delete
+    # fails loudly.
+    - name: Delete them
+      ansible.builtin.command: "ufw delete {{ item | regex_replace('^ufw ', '') | regex_replace(\" comment '.*'$\", '') }}"
+      loop: "{{ old_rules.stdout_lines }}"
+      changed_when: true
+      when: has_ufw.rc == 0
+
+    - name: Re-read the network facts
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Ufw rules left naming the old prefix
+      ansible.builtin.shell: |
+        set -o pipefail
+        out=$(ufw show added) || exit 2
+        printf '%s\n' "$out" | grep -cF '{{ old_prefix }}.' || true
+      args:
+        executable: /bin/bash
+      register: rules_left
+      changed_when: false
+      check_mode: false
+      when: has_ufw.rc == 0
+
+    - name: Only the new address, default route on the new gateway, no old ufw rules
+      ansible.builtin.assert:
+        that:
+          - new_addr in ansible_all_ipv4_addresses
+          - ansible_all_ipv4_addresses | select('match', '^' ~ (old_prefix | regex_escape) ~ '\.') | list | length == 0
+          - ansible_default_ipv4.gateway == new_gw
+          - has_ufw.rc != 0 or rules_left.stdout | trim == '0'  # silent-ok: no ufw, no rules
+        fail_msg: "Not in the phase 4 state."
+      when: not ansible_check_mode

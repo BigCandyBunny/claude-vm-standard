@@ -1,6 +1,6 @@
 # LAN renumbering: move the estate from `<old>` to `<new>`
 
-Status: **draft, measured 2026-12-05; decisions taken 2026-12-05 (§2); OPNsense config read 2026-12-05 (§3.1).** Multi-host work, so it
+Status: **done. Phases 1–3 on 2026-12-05, phases 4 and 5 on 2026-12-08.** Measured 2026-12-05 and 2026-12-08. Multi-host work, so it
 follows the fleet rule: plan first, preflight before each phase, one host at a time.
 
 `<old>` and `<new>` are the first three octets of the current and future LAN. Neither appears in
@@ -187,6 +187,9 @@ As carried out, simpler than first planned:
     "renumber: new subnet (remove in phase 4)". The three existing rules are untouched. Because the
     "block internal" rule passes everything in practice (§3.1), this gives `<new>` the same access
     as `<old>`, so the planned `LAN_BOTH` alias and the rule edits were not needed.
+    **Corrected 2026-12-08:** the router showed otherwise in phase 4. The three LAN rules had source
+    `LAN_BOTH`, an alias holding `<old>.0/24` and `<new>.0/24`. There was no "renumber: new subnet"
+    rule.
   - **no Source NAT rule.** Automatic outbound NAT already covers the VIP subnet (measured below).
     OPNsense calls Outbound NAT "Source NAT" in this version.
 - **TrueNAS:** one network `<new>.0/24` added to the `proxmox_backup` NFS share, beside the existing
@@ -257,31 +260,206 @@ As carried out, simpler than first planned:
   - the cockpit's `COCKPIT_AGENT_URL` points at vm-428:8443 over the tailnet, where nothing
     listens and there is no serve config. Not caused by the move; UNVERIFIED whether it ever worked.
 
-### Phase 4: remove `<old>`
+### Phase 4: remove `<old>`. DONE 2026-12-08
 
-- **VMs:** drop `<old>.N/24` from `/etc/netplan/10-lan.yaml`; delete the `<old>` ufw rules on
-  vm-222 (6) and vm-225 (1).
-- **PVE:** drop the second `address` line from `vmbr0`; `/etc/hosts` → `<new>.11`.
-- **OPNsense:**
-  - the LAN primary becomes `<new>.1/24`, and the virtual IP is removed;
-  - delete the "renumber: new subnet" rule (the three original rules then cover `<new>` as `LAN net`);
-  - the DHCP range becomes `<new>.120–.199`.
-- **TrueNAS:** drop the old NFS client entries.
-- **bb:** drop the `<old>.15` alias (or reboot).
+**State measured 2026-12-08, read-only from bb** (`ip -4 -o addr`, the netplan file, `ss`, `ufw
+status`, and a grep of each host's repos, `.env` files, `~/.config` and user units for `<old>`):
 
-### Phase 5: proof
+- **Every VM in the fleet still holds `<old>`**, not only the three phase 3 left notes on:
+  .22, .24, .25, .28 and .29 each have `<new>.N/24` and `<old>.N/24` in `/etc/netplan/10-lan.yaml`,
+  and the default route and DNS are `<new>.1` on all five. vm-224 also has `<old>.167` from
+  `dhcp4: true`.
+- **Nothing is listening on, or connected to, an `<old>` address** on any VM: 0 listeners and 0
+  established connections.
+- **Three live consumers still point at `<old>`.** Each breaks when `<old>.N` goes, so they move
+  first (4a):
 
-- `scan_prefix.sh <old>` reports 0 files and 0 listeners on all hosts. The only remaining hits are
-  the cloud-init templates.
+  | Where | Key | Points at | What breaks |
+  | --- | --- | --- | --- |
+  | bb `claude-vm-standard/.env` | `WATCHDOG_CLAUDE_HOSTS` | all 5 VMs on `<old>` | the watchdog's per-host checks |
+  | bb `claude-vm-standard/.env` | `PROXMOX_VE_ENDPOINT` | `<old>.11` | the dynamic inventory, so preflight, deploy and verify |
+  | vm-229 `aios/.env`, live in the `aios-app` container | `PROXMOX_API_BASE_URL` | `<old>.11` | AIOS's Proxmox calls |
+  | bb `AIS-OS/.env` | `AIOS_WORKSPACE_HOST` | `<old>.29` | the AIS-OS tooling that reaches vm-229 |
+
+- **No change needed:**
+  - `N8N_BASE_URL` (vm-229, vm-428) points at the retired .30.
+  - modern-statarb `DB_HOST`, trade-flow's 32 tracked files and bb's `~/.ssh/config` entries name
+    `.26`, `.115`, `.118` or `.183`, hosts that are down or outside the fleet.
+  - Zed names the retired .21 and .23.
+  - hermes `.env` has one commented line.
+  - crawl4ai's hit is upstream example text.
+- **PVE:** `vmbr0` holds both addresses and the default route is `<new>.1`. `/etc/hosts` still maps
+  `pve` to `<old>.11`. **`225.conf` still has `ipconfig0: ip=<old>.25/24,gw=<old>.1` and `nameserver
+  <old>.1`**, although phase 3 records it as changed. It is inert because phase 3 turned off
+  cloud-init's network rendering on the VM. It is fixed here anyway: a rebuild from it would land on
+  `<old>`.
+- **bb:** `en0` holds only `<new>.15`; the phase 3 alias is gone. `en1` holds `<old>.126` by DHCP
+  and a second default route via `<old>.1`. It renews onto `<new>` when the router's DHCP range
+  moves (4c).
+
+**Window.** Not during the 21:00 vzdump (it ran to 22:21 on 2026-12-05), the 23:00 weeknight chain
+on vm-222, IBKR's daily reset (06:15–07:45) or US market hours. The router step (4c) drops Internet
+for about a minute, which disconnects IB Gateway. A Saturday afternoon fits all of that.
+
+**4a. Consumers to `<new>`** (single files, each reversible from a `.pre-phase4` copy):
+1. bb: in `claude-vm-standard/.env`, rewrite `<old>` to `<new>` in `WATCHDOG_CLAUDE_HOSTS` and
+   `PROXMOX_VE_ENDPOINT`; same for `AIOS_WORKSPACE_HOST` in `AIS-OS/.env`. Check:
+   `ansible-inventory --graph` lists the 5 hosts; preflight ALL PASS; `launchctl kickstart -k
+   gui/$(id -u)/no.justresults.estate-watchdog`, and the report's contract checks read the 5 hosts.
+2. vm-229 (prod): `PROXMOX_API_BASE_URL` in `~/projects/aios/.env` to `<new>.11`, then `docker
+   compose up -d aios-app` (recreates that one container, a few seconds' outage). Also vm-428's copy,
+   which runs nothing. Check: `docker exec aios-app printenv PROXMOX_API_BASE_URL` shows `<new>`;
+   `/health` 200; the watchdog's aios checks ok. Rollback: restore `.env.pre-phase4`, `up -d` again.
+3. PVE: `qm set 225 --ipconfig0 ip=<new>.25/24,gw=<new>.1 --nameserver <new>.1`; `/etc/hosts`
+   `pve` → `<new>.11`. Check: `qm config 225 | grep -c <old>` = 0; `hostname -i` gives `<new>.11`.
+
+**4b. Hosts drop `<old>`**, using `ansible/renumber-remove.yml` (to be written, on the pattern
+of `renumber-switch.yml`). It removes the `<old>.N/24` line from `10-lan.yaml`, runs `netplan
+generate`, arms the same 180 s `systemd-run` rollback (restore the file, `netplan apply`), then
+`netplan apply`. The rollback is disarmed only after four checks pass: default route via `<new>.1`,
+DNS through it, HTTPS out, and bb's ssh to `<new>.N`. A rerun is a no-op; a run refuses while a
+rollback is still pending.
+1. vm-428 (dvlp), then vm-229, vm-225, vm-224, vm-222, one per run (`--limit`), with a service
+   before/after compare each time as in phase 3.
+2. ufw: delete the six `<old>` rules on vm-222 and the one on vm-225 (`ufw delete <rule>` for each
+   line of `ufw show added` naming `<old>`, comment stripped; no rule numbers, which shift). The `<new>` copies made in phase 3 stay.
+   Check: `ufw status | grep -c <old>` = 0, and the services those rules admit still answer from bb.
+3. vm-224: `dhcp4: false` in `10-lan.yaml` (Leif, 2026-12-08), in the same run as its `<old>`
+   removal and under the same rollback. The static `.24` carries everything; since phase 3 the
+   lease added no route and no DNS. Check: no `.167`, nor any other DHCP address, on `eth0`.
+4. PVE: remove the `address <old>.11/24` line from the `vmbr0` stanza and run `ifreload -a`, under
+   the phase 2 timer that restores `/root/interfaces.pre-phase4` after 180 s. Check: ssh and :8006 on
+   `<new>.11`, `pvesm status` shows `proxmox_backup` active, every VM still reachable.
+5. `rm` the phase-3 leftovers (`/root/netplan-pre-renumber/`, PVE `/root/*.pre-phase3`, vm-225's
+   `hermes-cockpit-shim.service.pre-renumber`) only after phase 5 passes.
+
+**4c. Router and storage** (Leif, in the UIs). Do it from bb with a temporary `sudo ifconfig en0
+alias <old>.15 netmask 255.255.255.0`, so the UI stays reachable on either address:
+1. OPNsense: delete the virtual IP `<new>.1`, apply; set LAN `igc1` to `<new>.1/24`, apply. Every
+   host's gateway and DNS is down between the two applies; the LAN itself stays up.
+2. Delete the "renumber: new subnet" rule; the three original rules now cover `<new>` as `LAN net`.
+3. DHCP (dnsmasq): range `<new>.120–.199`.
+4. Unbound: delete the `router` override that still returns `<old>.1` (open since phase 3).
+5. TrueNAS: remove the old client entries (PVE `.11` and bb `.15` under `<old>`) from the
+   `proxmox_backup` share, leaving `<new>.0/24`.
+6. bb: `sudo ifconfig en0 -alias <old>.15`; renew `en1`.
+
+Check after 4c:
+- from bb: ping `<new>.1`, DNS through it (an override and an external name), HTTPS out;
+- `pvesm status` shows `proxmox_backup` active, plus a small write test;
+- the Wi-Fi AP (.183), the Apple TV (.185) and bb's `en1` hold `<new>` leases (OPNsense DHCP
+  leases page).
+
+Rollback: restore the config export saved just before (phase 0's backup rule).
+
+**As carried out, 2026-12-08** (approved by Leif the same day; preflight 19/19 PASS first):
+- **4a:**
+  - bb's three keys were rewritten; the backups are in `~/.config/renumber-backup/` (mode 600),
+    outside the repos, because a `.env.pre-phase4` beside `.env` showed up untracked.
+  - `ansible-inventory` lists the 5 hosts through `<new>.11`. The 12:32 watchdog run read all 5
+    hosts, with the same 2 known findings as before (lake-refresh and yolo-daily on vm-222).
+  - vm-229: `app`, `celery-worker` and `celery-beat` all read the `.env`, so all three were
+    recreated (`docker compose up -d --no-deps`). Each now carries `<new>.11`, `/health` answers 200,
+    and the Proxmox API answers from inside `aios-app` (401 unauthenticated, so it is reachable).
+  - PVE: `225.conf` has 0 `<old>`; `hostname -i` gives `<new>.11`; backups in `/root/*.pre-phase4`.
+- **4b, `renumber-remove.yml`:**
+  - Order: vm-428, then vm-229, vm-225, vm-224, vm-222. Every run failed=0, and the rollback was
+    armed and then disarmed each time.
+  - Each host now holds only `<new>.N`. vm-224 is on `dhcp4: false` and `.167` is gone. ufw: 6
+    rules deleted on vm-222 and 1 on vm-225, and the `<new>` copies all stay.
+  - Service snapshots (containers, units, listeners, failed units) were identical before and after
+    on every host, apart from one service each that systemd starts on demand (`fwupd`, and
+    `systemd-hostnamed` on vm-224).
+  - A rerun on vm-428 changed nothing (`changed=0`).
+  - The ports the deleted rules covered still answer from bb, except `.22:8888`. JupyterLab
+    listens on `127.0.0.1` only, as it did before the change.
+- **4b.4, PVE:** `vmbr0` holds only `<new>.11`, under a 180 s rollback, disarmed after these checks:
+  - 8006 answers from bb;
+  - `proxmox_backup` is active and takes a write;
+  - HTTPS out works;
+  - all five VMs answer ping.
+- **4b.5 (removing the backups) waits for phase 5.**
+
+**4c as carried out, 2026-12-08** (Leif in the UIs, OPNsense 26.7.9_1):
+- **LAN on `<new>.1/24`, virtual IP deleted.** Afterwards the UI answered on neither address until
+  the router (a Protectli box) was restarted. UNVERIFIED cause: most likely the web server kept its
+  old listen addresses until then.
+- **Rules:** the three LAN rules moved from `LAN_BOTH` to `LAN net`, then `LAN_BOTH` was deleted.
+  DNS, ICMP and HTTPS were checked from bb, PVE and all five VMs after the apply.
+- **DHCP was down for about an hour.** The dnsmasq range still had the old first three octets
+  (`.120–.199` matched, the prefix did not). The log said `no address range available for DHCP
+  request via igc1`. A capture on vm-428 showed six clients asking and no reply. With the range
+  fixed, a DHCP DISCOVER sent from vm-428 got an offer from `<new>.1` (router and DNS `<new>.1`,
+  `/24`), and 11 clients are on `<new>`. The Wi-Fi AP was restarted on the way; that was not needed.
+  **Lesson:** the range has to change *with* the LAN address. Each blocks the other.
+- **The `router` override** returns only `<new>.1` in the UI. A public address also comes back
+  for that name, which looks like OPNsense registering its own hostname on WAN. Left as it is.
+- **TrueNAS:** the old client entries were removed. `proxmox_backup` is active on PVE and takes an
+  8 MB write.
+- **bb:** the `<old>.15` alias is removed, and the Wi-Fi radio is off again (Ethernet-only since
+  2026-10-30).
+
+**Outside phase 4:**
+- The laptop's fixed `.16` (Leif, open since phase 3). Wired, it is off the LAN until moved;
+  Wi-Fi works.
+- The retired .20, .21, .23 and .30 stay on `<old>` and are destroyed on or after 2026-12-21; once
+  4c is done, starting one reaches nothing.
+- `<old>` in notes and docs is not runtime config. That covers Claude memory files on every host,
+  the claude-config and AIS-OS docs, and trade-flow's archive and specs. They are cleaned per repo,
+  in separate PRs, if at all.
+
+### Phase 5: proof. PASSED 2026-12-08
+
+**Result, 2026-12-08 14:30:**
+- **The scan comes back clean.** On the 5 VMs, PVE and bb there are 0 `<old>` addresses, 0
+  listeners and 0 established connections. Runtime config has 0 hits: netplan, ufw, user and system
+  units, `.env` files (bar `.26`/`.30`, which name hosts that are down), PVE's network files,
+  `storage.cfg` and `/etc/hosts`.
+- **`verify.yml`:** 5 hosts, failed=0, changed=0.
+- **Watchdog (14:30):** the same 2 known vm-222 findings (the lake-refresh fixed by trade-flow #270,
+  and yolo-daily), nothing new.
+- **DHCP:** an iPhone renewed onto `<new>.154`.
+- **`tofu plan` is NOT the "2 known differences"; it shows 7 in-place changes, none of them network.**
+  - The outputs, read live from PVE, now carry `<new>` everywhere.
+  - The resource diffs are drift from the 2026-12-07 consolidation: tags on the four retired VMs,
+    dvlp's CPU and disk, jesse's two disks swapped, and vbtpro.
+  - That drift is proxmox-estate's to settle, not this plan's.
+- **Cloud-init on vm-222, vm-224 and vm-225 (closed):**
+  - The `[special:cloudinit]` section of `225.conf` still holds `<old>`: that is the record of the
+    last-built cloud-init drive, and 4a's change is pending there.
+  - On all three VMs, the instance-id PVE would build now (`qm cloudinit dump <id> meta`) differs from
+    the VM's `/var/lib/cloud/data/instance-id`. That is true of 222 and 224 as well, which phase 4
+    did not touch.
+  - If a `qm start` rebuilds the drive, cloud-init sees a new instance and reruns its per-instance
+    steps: new SSH host keys and the `ciuser`/`cipassword` setup. UNVERIFIED whether PVE rebuilds it
+    at start.
+  - vm-229 and vm-428 were already safe: they have `/etc/cloud/cloud-init.disabled`.
+  - **Closed 2026-12-08:** Leif created the same file on 222, 224 and 225, and it is verified
+    present on all three.
+- **4b.5 cleanup:** `/root/netplan-pre-renumber/` on the 5 VMs, vm-225's `.pre-renumber` unit, and
+  PVE's `*.pre-phase3` and `*.pre-renumber` are deleted. After the cloud-init decision, the
+  `*.pre-phase4` copies went too: netplan on the VMs, PVE's three files and its rollback script, and
+  the `.env` backups on bb, vm-428 and vm-229, which hold secrets.
+
+
+- On every fleet VM, PVE and bb: 0 `<old>` addresses (`ip -4 addr`, `ifconfig`), 0 listeners, 0
+  established connections, and 0 hits in runtime config: netplan, ufw, user units, `.env` files,
+  and `qm config` for every VM.
 - `tofu plan` (proxmox-estate) shows only its 2 known pre-existing differences.
-- `verify.yml` passes on all nine. The watchdog and insights digests arrive.
-- A laptop renews DHCP and gets `<new>`.
+- `verify.yml` passes on the 5 VMs. The next 06:40 watchdog run is clean on the contract checks,
+  and the Hermes digests arrive.
+- A Wi-Fi client renews DHCP and gets `<new>`.
 
 ## 5. Unverified
 
-- Whether jesse needs its `.167` DHCP lease.
+- Whether OPNsense accepts the LAN address change in one apply while the VIP holds the same
+  address. 4c.1 deletes the VIP first so it never has to.
+- Who reads `AIOS_WORKSPACE_HOST` in AIS-OS: only `.env`, `.env.example` and two backups name it.
+  It is switched anyway; nothing was found that would break if it were unused.
 
-## 6. Answered (Leif, 2026-12-05)
+## 6. Answered (Leif, 2026-12-05; vm-224 on 2026-12-08)
+
+- **vm-224's DHCP lease (`.167`):** not needed; `dhcp4: false` in 4b.3.
 
 - **TrueNAS NFS clients:** PVE and bb (`.15`), no others.
 - **`.183`** is the Wi-Fi access point and **`.185`** the Apple TV. Both are DHCP clients and
