@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 536 checks in all:
+playbook, then the suites that need no fleet — 537 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -1128,8 +1128,8 @@ existed. A manifest that cannot be read is a failed check, never a passing one.
 `scripts/host_contract.json`, not the inventory, on purpose — launchd hands the agent neither
 `ansible` on `PATH` nor a Proxmox token. Preflight's `proxmox` group compares the two (since
 2026-12-08, `contract matches inventory`): a host in one and not the other, or an octet that
-disagrees, is a `FAIL` naming the host, so the deploy cannot run past a watchdog that has stopped
-watching a host. An unreadable contract fails the
+disagrees, is a `FAIL` naming the host. Only preflight refuses: the deploy does not run preflight,
+so a newly tagged VM goes unwatched until preflight is next run by hand. An unreadable contract fails the
 run's contract section and leaves the version check failing, never passing over no hosts.
 
 ### The weekly verify wrapper

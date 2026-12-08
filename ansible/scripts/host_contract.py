@@ -625,7 +625,12 @@ def main(argv: list[str]) -> int:
         elif ns.command == "inventory":
             inventory = parse_inventory(sys.stdin.read())
             bad = inventory_mismatches(contract, inventory)
-            print("; ".join(bad) if bad else f"{len(inventory)} hosts agree")
+            # The count first: preflight cuts its row's detail at 58 characters.
+            print(
+                f"{len(bad)} disagree: {'; '.join(bad)}"
+                if bad
+                else f"{len(inventory)} hosts agree"
+            )
             return 1 if bad else 0
         elif ns.host is None:
             raise ContractError(f"{ns.command} needs a host")

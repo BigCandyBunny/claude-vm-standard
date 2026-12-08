@@ -561,6 +561,14 @@ def test_an_octet_that_disagrees_is_named(tmp_path, capsys, monkeypatch):
     assert "vm-222: the inventory says .23, the contract .22" in out
 
 
+def test_the_count_comes_first_so_a_cut_row_still_says_how_many(
+    tmp_path, capsys, monkeypatch
+):
+    text = "vm-222=192.0.2.22 vm-229=192.0.2.29 vm-230=192.0.2.30\n"
+    assert _inventory(text, tmp_path, monkeypatch) == 1
+    assert capsys.readouterr().out.startswith("2 disagree: vm-230: in the inventory")
+
+
 def test_an_empty_inventory_is_not_agreement(tmp_path, capsys, monkeypatch):
     assert _inventory("\n", tmp_path, monkeypatch) == 2
     assert "no host" in capsys.readouterr().err
