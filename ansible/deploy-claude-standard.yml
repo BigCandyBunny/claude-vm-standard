@@ -21,6 +21,9 @@
   vars:
     fleet_min_hosts: "{{ lookup('env', 'FLEET_MIN_HOSTS') | default('5', true) | int }}"
     fleet_resolved: "{{ groups.get('claude_vms', []) | length }}"
+    # The watchdog's host list. The tests point these at fixtures with -e.
+    host_contract_script: "{{ playbook_dir }}/scripts/host_contract.py"
+    host_contract_file: "{{ playbook_dir }}/scripts/host_contract.json"
   tasks:
     - name: Assert claude_vms resolved at least FLEET_MIN_HOSTS hosts
       ansible.builtin.assert:
@@ -29,6 +32,34 @@
           The inventory resolved {{ fleet_resolved }} host(s) in claude_vms, expected
           >= {{ fleet_min_hosts }}. Nothing was deployed. Check the Proxmox credential
           and which python3 runs inventory/proxmox_tag.py.
+        quiet: true
+
+    # The watchdog watches the hosts in host_contract.json, the deploy the hosts
+    # tagged in Proxmox. A VM tagged and missing from the contract would be
+    # deployed to and never watched, so the two lists must agree, by name and
+    # octet. preflight.sh runs the same comparison (since 2026-12-08).
+    - name: Compare claude_vms with the watchdog's host contract
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ host_contract_script }}"
+          - inventory
+          - --contract
+          - "{{ host_contract_file }}"
+        stdin: >-
+          {% for h in groups.get('claude_vms', []) %}{{ h }}={{ hostvars[h].ansible_host | default('?') }} {% endfor %}
+      register: contract_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert the inventory and the host contract name the same hosts
+      ansible.builtin.assert:
+        that: contract_check.rc == 0
+        fail_msg: >-
+          The inventory and scripts/host_contract.json disagree: {{ contract_check.stdout }}
+          {{ contract_check.stderr }} Nothing was deployed. Make host_contract.json name
+          the hosts in `ansible-inventory --graph claude_vms`.
         quiet: true
 
 - name: Deploy standard Claude Code config + house modules + hooks to VMs
