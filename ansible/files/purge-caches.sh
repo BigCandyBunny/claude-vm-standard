@@ -47,7 +47,11 @@ case "${1:-}" in
     # `exec`, so $pid is uv itself and the kill reaches it, not a shell around it.
     $LOGIN_SHELL 'exec uv cache prune' >"$log" 2>&1 &
     pid=$!
-    ( sleep "$UV_TIMEOUT"; touch "$log.timeout"; kill "$pid" ) >/dev/null 2>&1 &
+    # `kill -0` first: once uv has exited and been waited for, the sleep below
+    # is killed before the watcher is, and a watcher that outlives it must not
+    # mark a timeout that never happened (that read a failed prune as skipped).
+    ( sleep "$UV_TIMEOUT"; kill -0 "$pid" || exit 0
+      touch "$log.timeout"; kill "$pid" ) >/dev/null 2>&1 &
     watcher=$!
     # The braces swallow only the shell's own "Terminated" job notices, which
     # would otherwise land in the line update.yml reports; uv's output is in $log.

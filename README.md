@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 526 checks in all:
+playbook, then the suites that need no fleet — 537 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -228,7 +228,7 @@ playbook, then the suites that need no fleet — 526 checks in all:
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
 | `disk-check-tests.sh` | the watchdog's disk wiring: an unreachable VM or pve fails, one check per pve finding |
 | `host-contract-tests.sh` | the contract's wiring: hosts from the contract, an unreadable contract or host fails, a note stays a note |
-| `purge-caches-tests.sh` | the monthly cache purge: what it freed, nothing as an empty line, a failure named |
+| `purge-caches-tests.sh` | the monthly cache purge: what it freed, nothing as an empty line, a failure named, even when the timeout's watcher is slow to die |
 | `vm-verify-tests.sh` | the weekly verify — the wrapper, the watchdog's reader, and one-run-one-finding |
 | `watchdog-findings-tests.sh` | NEW vs REPEAT, when a repeat can clear, and the self-clearing state file |
 | `authoring-host-tests.sh` | unpushed standard work, the machine list, and which paths a robot writes |
@@ -1001,9 +1001,10 @@ clean day Hermes stays quiet, so a laptop that is off is visible only in the wee
 report. A reachable host with unpushed work is
 still a `FAIL`.
 
-The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 11
+The preflight is itself tested — `preflight-negative-tests.sh`, in the gate since 2026-08-16, 19
 cases driven against fixtures. `PREFLIGHT_GOLDEN_SRC`, `PREFLIGHT_AUTHOR_HOSTS`,
-`PREFLIGHT_AUTHOR_HOME` and `PREFLIGHT_MIN_HOSTS` exist for exactly that: the suite steers the real
+`PREFLIGHT_AUTHOR_HOME`, `PREFLIGHT_MIN_HOSTS`, `PREFLIGHT_HOST_CONTRACT_FILE` and
+`PREFLIGHT_FLEET_HOSTS` (the inventory's stand-in) exist for exactly that: the suite steers the real
 script rather than a copy of its logic, so the two cannot drift.
 
 ### The control node's `.env`
@@ -1058,7 +1059,7 @@ renumbered LAN means editing that one file.
 ```
 ansible/scripts/preflight.sh                  # all groups
 ansible/scripts/preflight.sh proxmox fleet    # just those
-ansible/tests/preflight-negative-tests.sh     # 16 cases; a preflight must be able to fail
+ansible/tests/preflight-negative-tests.sh     # 19 cases; a preflight must be able to fail
 ```
 
 ## Verifying a host
@@ -1125,8 +1126,10 @@ existed. A manifest that cannot be read is a failed check, never a passing one.
 
 **A check is only as wide as its host list.** The watchdog's `CLAUDE_HOSTS` comes from
 `scripts/host_contract.json`, not the inventory, on purpose — launchd hands the agent neither
-`ansible` on `PATH` nor a Proxmox token — so compare that file against
-`ansible-inventory --graph claude_vms` whenever the tag changes. An unreadable contract fails the
+`ansible` on `PATH` nor a Proxmox token. Preflight's `proxmox` group compares the two (since
+2026-12-08, `contract matches inventory`): a host in one and not the other, or an octet that
+disagrees, is a `FAIL` naming the host. Only preflight refuses: the deploy does not run preflight,
+so a newly tagged VM goes unwatched until preflight is next run by hand. An unreadable contract fails the
 run's contract section and leaves the version check failing, never passing over no hosts.
 
 ### The weekly verify wrapper

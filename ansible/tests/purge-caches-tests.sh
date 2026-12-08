@@ -62,6 +62,18 @@ stub uv 'error: failed to acquire the cache lock' 2
 run uv
 [[ $RC != 0 && "$OUT" == *"uv FAILED"*"cache lock"* ]] && ok "a failed prune is said, by name ($OUT)" || bad "uv failure" "rc=$RC out=$OUT"
 
+# Once uv has exited, the watcher's sleep is killed before the watcher itself.
+# A watcher that outlives its sleep can still mark a timeout that never
+# happened, and the failed prune above then reads "skipped" with rc 0. That
+# flaked the push gate once (2026-12-08). A pkill slow to return holds the
+# window open, so the race is lost every run instead of now and then.
+real_pkill=$(PATH=/usr/bin:/bin command -v pkill)
+print -r -- "#!/bin/sh
+$real_pkill \"\$@\"; sleep 1" > "$T/bin/pkill"; chmod +x "$T/bin/pkill"
+run uv
+[[ $RC != 0 && "$OUT" == *"uv FAILED"*"cache lock"* ]] && ok "a failed prune stays a failure when the watcher is slow to die ($OUT)" || bad "uv race" "rc=$RC out=$OUT"
+rm -f "$T/bin/pkill"
+
 # A uv process holding the cache makes the real `uv cache prune` wait for ever
 # (verified with uv 0.12.3 on 2026-12-07), which would stall the serial patch
 # run at this host. The stub waits the same way; the bound must end it.
