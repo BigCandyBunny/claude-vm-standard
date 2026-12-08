@@ -262,9 +262,13 @@ cat > "$contract" <<'JSON'
 {"hosts": {"vm-222": {"octet": 22, "user": "leif", "ports": [4002]},
            "vm-428": {"octet": 28, "user": "leif", "reason": "dev host"}}}
 JSON
+# The proxmox group also wants ~/.config/pve-token, which bb has and a CI runner
+# does not, so the passing case brings its own home.
+tokenhome=$(mktemp -d)
+mkdir -p "$tokenhome/.config" && : > "$tokenhome/.config/pve-token"
 run_case "a contract that matches the inventory passes" \
   "PASS   contract matches inventory" 0 proxmox \
-  -- PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE="$contract" \
+  -- HOME="$tokenhome" PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE="$contract" \
      PREFLIGHT_FLEET_HOSTS="vm-222=192.0.2.22 vm-428=192.0.2.28"
 run_case "a host the contract lacks fails preflight, by name" \
   "vm-230: in the inventory, not in the" 1 proxmox \
@@ -274,7 +278,7 @@ run_case "an unreadable contract fails preflight" \
   "FAIL   contract matches inventory" 1 proxmox \
   -- PREFLIGHT_MIN_HOSTS=1 PREFLIGHT_HOST_CONTRACT_FILE=/nonexistent-contract.json \
      PREFLIGHT_FLEET_HOSTS="vm-222=192.0.2.22 vm-428=192.0.2.28"
-rm -f "$contract"
+rm -rf "$contract" "$tokenhome"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
