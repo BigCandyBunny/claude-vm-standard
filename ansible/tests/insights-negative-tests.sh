@@ -452,6 +452,20 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# 23. An ANTHROPIC_API_KEY inherited from launchd outranks the Max token, so
+#     claude -p billed the API. claude must not see the key.
+r=$(variant no-api-key "s|^CLAUDE_TOKEN_FILE=.*|CLAUDE_TOKEN_FILE=\"$WORK/oauth-token\"|" \
+      's|^"\$CLAUDE_BIN" -p "/insights"|printf %s "${ANTHROPIC_API_KEY-unset}" >"$REPORT_DIR/report-ok.html"|')
+ANTHROPIC_API_KEY=key-fixture "$r" >/dev/null 2>&1
+seen=$(cat "$(dirname "$r")"/reports/report-ok.html 2>/dev/null)
+if [ "$seen" = "unset" ]; then
+  printf 'PASS  %s\n' "claude runs on the Max token, not an inherited API key"
+  PASS=$((PASS + 1))
+else
+  printf 'FAIL  %s\n      claude saw ANTHROPIC_API_KEY=%s\n' "claude runs on the Max token, not an inherited API key" "${seen:-<no report>}"
+  FAIL=$((FAIL + 1))
+fi
+
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
