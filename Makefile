@@ -47,6 +47,7 @@ test:
 	ansible/tests/env-file-tests.sh
 	ansible/tests/watchdog-catchup-tests.sh
 	ansible/tests/aios-backup-pull-tests.sh
+	ansible/tests/aios-mirror-dir-tests.sh
 	ansible/tests/watchdog-digest-tests.sh
 	ansible/tests/watchdog-golden-cron-tests.sh
 

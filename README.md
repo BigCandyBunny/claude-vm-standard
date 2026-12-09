@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 545 checks in all:
+playbook, then the suites that need no fleet — 557 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -238,6 +238,7 @@ playbook, then the suites that need no fleet — 545 checks in all:
 | `env-file-tests.sh` | the control node's `.env` and LAN prefix: the loader, the loud checks, one name per value, and no `192.168` address outside `docs/` |
 | `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
 | `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
+| `aios-mirror-dir-tests.sh` | one mirror location (`AIOS_MIRROR_DIR`) read by the pull and the watchdog; a missing mirror directory is named, not reported as "no dump" |
 | `watchdog-digest-tests.sh` | the Hermes side of the watchdog: yesterday's report is stale, this morning's is not |
 | `watchdog-golden-cron-tests.sh` | the golden checkout is on `master` and current (a branch with no upstream is named, not garbled); every Hermes cron job is present by name |
 
@@ -845,7 +846,10 @@ The dump itself runs on `vm-229`, where the stack lives since 2026-12-07 (before
 `127.0.0.1:8010` there, since Coolify holds `:8000` (an untracked `docker-compose.override.yml`).
 bb's part is the offsite copy: `no.justresults.aios-backup-pull` rsyncs
 `vm-229:~/backups/aios/` to `~/backups/aios-mirror/` at **06:12 Oslo**, after the dump — and again at
-every login. launchd runs a missed slot at the next wake, not after a power-off: bb was shut down
+every login. The location is `AIOS_MIRROR_DIR` in `.env`, read by the pull and by the watchdog's
+"aios dump mirrored" check alike, so moving the mirror to an external volume is one edit. Unmounted,
+the volume's path under root's `/Volumes` cannot be created, so the pull fails rather than writing
+to the internal disk, and the watchdog reports the missing directory by name. launchd runs a missed slot at the next wake, not after a power-off: bb was shut down
 over 06:12 on 2026-10-11 and the mirror reached 35 h of its 36 h limit while that morning's dump sat
 on vm-428. A pull is idempotent, so the same agent simply also runs at load (`RunAtLoad`), with no
 decision about whether a slot was missed. What it needs is patience: the script waits up to five

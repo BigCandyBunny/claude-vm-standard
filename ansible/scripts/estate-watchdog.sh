@@ -49,6 +49,9 @@ AIOS_HOST="${WATCHDOG_AIOS_HOST:-leif@${LAN_PREFIX:-}.29}"
 AIOS_PORT="${WATCHDOG_AIOS_PORT:-8010}"
 VM225="${WATCHDOG_VM225:-leif@${LAN_PREFIX:-}.25}"
 VM222="${WATCHDOG_VM222:-leif@${LAN_PREFIX:-}.22}"
+# Where aios-backup-pull.sh writes: one .env key read by both, so moving the
+# mirror (to an external volume) cannot leave this check watching the old place.
+AIOS_MIRROR="${WATCHDOG_AIOS_MIRROR:-${AIOS_MIRROR_DIR:-$HOME/backups/aios-mirror}}"
 # The Proxmox node, as root: pvesh and pvesm need it. bb already reaches it so.
 PVE_HOST="${WATCHDOG_PVE_HOST:-root@${LAN_PREFIX:-}.11}"
 # Disk fill and backup retention are JUDGED in disk_check.py (stdlib, tested in
@@ -1312,6 +1315,25 @@ wait_for_network() {
 # 2026-12-07 the backup share held 1.84T for 33 deleted VMIDs, built up over
 # seven months, and vm-222's root had reached 93%, neither of them reported.
 
+# check_aios_mirror — the newest dump in bb's aios mirror ($AIOS_MIRROR):
+# present, non-empty, under 36 h. A missing directory is its own verdict: the
+# mirror may sit on an external volume, and "no dump in the mirror" about an
+# unmounted disk would send the reader to vm-229 for a fault that is on bb.
+check_aios_mirror() {
+  local newest age
+  [[ -d "$AIOS_MIRROR" ]] || {
+    echo "mirror directory missing: $AIOS_MIRROR — is its volume mounted?"
+    return 1
+  }
+  # The trailing slash descends through a symlinked mirror; find would not.
+  newest=$(find "$AIOS_MIRROR/" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
+  [[ -n "$newest" ]] || { echo "no dump in the mirror ($AIOS_MIRROR)"; return 1; }
+  [[ -s "$newest" ]] || { echo "newest dump is empty: $newest"; return 1; }
+  age=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
+  (( age <= 36 )) || { echo "newest dump is ${age}h old: $newest"; return 1; }
+  echo "${newest:t} ${age}h"
+}
+
 # check_root_fill <ip> — one VM's root, judged by disk_check.py: 80% a note,
 # 90% a FAILURE. An unreachable host fails; it never reads as an empty disk.
 check_root_fill() {
@@ -1434,13 +1456,7 @@ run_checks() {
 
   print -r -- ""
   print -r -- "## bb — backup mirror"
-  check "aios dump mirrored < 36h" bash -c '
-    newest=$(find "$HOME/backups/aios-mirror" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
-    [ -n "$newest" ] || { echo "no dump in the mirror"; exit 1; }
-    [ -s "$newest" ] || { echo "newest dump is empty"; exit 1; }
-    age=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
-    [ "$age" -le 36 ] || { echo "newest dump is ${age}h old"; exit 1; }
-    echo "$(basename "$newest") ${age}h"'
+  check "aios dump mirrored < 36h" check_aios_mirror
 
   print -r -- ""
   print -r -- "## vm-229 — aios"
