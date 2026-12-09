@@ -19,6 +19,10 @@
 # Run: ansible/tests/aios-mirror-dir-tests.sh
 set -uo pipefail
 
+# bb's ~/.zshenv loads .env into every shell, so the caller already exports
+# AIOS_MIRROR_DIR, and the "no .env" cases measured that instead of the default.
+unset AIOS_MIRROR_DIR AIOS_BACKUP_DEST WATCHDOG_AIOS_MIRROR
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCHDOG="$HERE/../scripts/estate-watchdog.sh"
 PULL="$HERE/../scripts/aios-backup-pull.sh"
