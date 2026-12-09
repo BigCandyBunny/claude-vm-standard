@@ -130,6 +130,10 @@ done
 log "generating insights report"
 cd "$HOME" || fail "could not cd to $HOME"
 [[ -n "$claude_token" ]] && export CLAUDE_CODE_OAUTH_TOKEN="$claude_token"
+# claude -p prefers ANTHROPIC_API_KEY over any Max sign-in, and launchd hands
+# this job the key (launchctl setenv), so the report was billed to the API.
+# Nothing else in this script uses the key; unset only here, not in launchd.
+unset ANTHROPIC_API_KEY
 "$CLAUDE_BIN" -p "/insights"
 rc=$?
 [[ -n "$claude_token" ]] && unset CLAUDE_CODE_OAUTH_TOKEN

@@ -589,6 +589,10 @@ claude setup-token                      # interactive; prints the token
 umask 077; pbpaste > ~/.config/claude-oauth-token   # after copying it
 ```
 
+**It unsets `ANTHROPIC_API_KEY` before the call.** `claude -p` prefers an API key over the Max
+token, and launchd passes this job the key bb's shell sets (`launchctl setenv`), so until
+2026-12-09 every report was billed to the API. The key stays set everywhere else.
+
 It **asserts a new report file appeared** rather than trusting the exit code. `claude -p` returns 0
 having produced nothing if the command is unrecognised or the session data is unreadable — the same
 vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negative-tests.sh` covers
