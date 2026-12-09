@@ -99,8 +99,10 @@ chmod 755 "$AIOS_MIRROR"
 # GNU stat, as on the CI runner: -c works, and -f means --file-system, which
 # answers with text rather than failing. The check must take the number.
 AIOS_MIRROR="$TMP/m1"
+# The dump was written moments ago, so "now" is its mtime to the hour; no real
+# stat is called, because the runner's would be the GNU one being imitated.
 stat() {
-  if [[ "$1" == -c ]]; then command stat -f %m "$3"
+  if [[ "$1" == -c ]]; then date +%s
   else print -r -- "  File: \"$3\"  ID: 1 Namelen: 255 Type: ext2/ext3"; fi
 }
 out=$(check_aios_mirror 2>&1); rc=$?
