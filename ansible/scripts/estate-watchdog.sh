@@ -1320,16 +1320,27 @@ wait_for_network() {
 # mirror may sit on an external volume, and "no dump in the mirror" about an
 # unmounted disk would send the reader to vm-229 for a fault that is on bb.
 check_aios_mirror() {
-  local newest age
+  local listing newest mtime age
   [[ -d "$AIOS_MIRROR" ]] || {
     echo "mirror directory missing: $AIOS_MIRROR — is its volume mounted?"
     return 1
   }
   # The trailing slash descends through a symlinked mirror; find would not.
-  newest=$(find "$AIOS_MIRROR/" -maxdepth 1 -name "aios-*.dump" 2>/dev/null | sort | tail -1)
+  # find's exit status, not its silence: a directory it may not list (its mode,
+  # or macOS privacy refusing this agent an external volume) is not "no dump".
+  listing=$(find "$AIOS_MIRROR/" -maxdepth 1 -name "aios-*.dump" 2>&1) || {
+    echo "cannot read the mirror directory: $AIOS_MIRROR (${listing##*$'\n'}) — its mode, or macOS privacy for this agent"
+    return 1
+  }
+  newest=$(print -r -- "$listing" | sort | tail -1)
   [[ -n "$newest" ]] || { echo "no dump in the mirror ($AIOS_MIRROR)"; return 1; }
   [[ -s "$newest" ]] || { echo "newest dump is empty: $newest"; return 1; }
-  age=$(( ( $(date +%s) - $(stat -f %m "$newest") ) / 3600 ))
+  # GNU then BSD, judged on whether the answer is a number: see check_fleet_verify.
+  # Dead on bb; it lets the suite run on the Linux CI runner.
+  mtime=$(stat -c %Y "$newest" 2>/dev/null)
+  [[ "$mtime" == <-> ]] || mtime=$(stat -f %m "$newest" 2>/dev/null)
+  [[ "$mtime" == <-> ]] || { echo "cannot read the mtime of $newest"; return 1; }
+  age=$(( ( $(date +%s) - mtime ) / 3600 ))
   (( age <= 36 )) || { echo "newest dump is ${age}h old: $newest"; return 1; }
   echo "${newest:t} ${age}h"
 }

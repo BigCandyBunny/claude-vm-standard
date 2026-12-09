@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 557 checks in all:
+playbook, then the suites that need no fleet — 560 checks in all:
 
 | Suite | Covers |
 | --- | --- |

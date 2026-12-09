@@ -74,13 +74,48 @@ out=$(check_aios_mirror 2>&1); rc=$?
 AIOS_MIRROR="$TMP/m4"
 mkdir -p "$AIOS_MIRROR"
 print -r -- dump >"$AIOS_MIRROR/aios-2026-12-07_0317.dump"
-touch -t "$(date -v-40H +%Y%m%d%H%M)" "$AIOS_MIRROR/aios-2026-12-07_0317.dump"
+# BSD date on bb, GNU on the CI runner; both run this suite.
+if date -v-1H '+%Y' >/dev/null 2>&1; then
+  touch -t "$(date -v-40H '+%Y%m%d%H%M')" "$AIOS_MIRROR/aios-2026-12-07_0317.dump"
+else
+  touch -d "@$(( $(date +%s) - 40 * 3600 ))" "$AIOS_MIRROR/aios-2026-12-07_0317.dump"
+fi
 out=$(check_aios_mirror 2>&1); rc=$?
 (( rc != 0 )) && [[ "$out" == *"old"* ]] \
   && ok "a dump older than 36 h fails ($out)" \
   || bad "stale dump" "rc=$rc out=$out"
 
+# A directory that exists but cannot be listed (a TCC denial on an external
+# volume, a wrong mode) is not "no dump": that verdict points at vm-229.
+AIOS_MIRROR="$TMP/m5"
+mkdir -p "$AIOS_MIRROR" && print -r -- dump >"$AIOS_MIRROR/aios-2026-12-09_0317.dump"
+chmod 000 "$AIOS_MIRROR"
+out=$(check_aios_mirror 2>&1); rc=$?
+chmod 755 "$AIOS_MIRROR"
+(( rc != 0 )) && [[ "$out" == *"cannot read"* && "$out" != *"no dump"* ]] \
+  && ok "an unreadable mirror fails as unreadable ($out)" \
+  || bad "unreadable mirror" "rc=$rc out=$out"
+
+# GNU stat, as on the CI runner: -c works, and -f means --file-system, which
+# answers with text rather than failing. The check must take the number.
+AIOS_MIRROR="$TMP/m1"
+stat() {
+  if [[ "$1" == -c ]]; then command stat -f %m "$3"
+  else print -r -- "  File: \"$3\"  ID: 1 Namelen: 255 Type: ext2/ext3"; fi
+}
+out=$(check_aios_mirror 2>&1); rc=$?
+unfunction stat
+(( rc == 0 )) && [[ "$out" == *"aios-2026-12-09_0317.dump 0h"* ]] \
+  && ok "under GNU stat the age is still read ($out)" \
+  || bad "GNU stat" "rc=$rc out=$out"
+
 fi
+
+# The function is extracted, so it alone proves nothing about the report: the
+# hardcoded path lived at the call site, and only this catches it coming back.
+grep -qE '^ *check "aios dump mirrored < 36h" check_aios_mirror$' "$WATCHDOG" \
+  && ok "the watchdog's report calls check_aios_mirror" \
+  || bad "call site" "no 'check \"aios dump mirrored < 36h\" check_aios_mirror' line in $WATCHDOG"
 
 # --- 2. one location, read by both ------------------------------------------
 print -r -- ""

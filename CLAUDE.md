@@ -80,7 +80,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 557 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 560 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -120,7 +120,7 @@ ansible/tests/insights-negative-tests.sh               # 25 tests; the insights 
 ansible/tests/env-file-tests.sh                        # 40 tests; the control node's .env and LAN prefix, the loader, the checks, no leaked address
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source
-ansible/tests/aios-mirror-dir-tests.sh                 # 12 tests; one mirror location for pull and watchdog; an unmounted mirror is named
+ansible/tests/aios-mirror-dir-tests.sh                 # 15 tests; one mirror location for pull and watchdog; an unmounted mirror is named
 ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
 ansible/tests/watchdog-golden-cron-tests.sh            # 13 tests; golden checkout on master and current, every Hermes cron job by name
 python3 -m pytest ansible/tests/test_insights_summary.py # 9 tests; the At-a-Glance extractor
