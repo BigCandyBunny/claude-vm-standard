@@ -20,7 +20,10 @@ set -u
 load_env
 SRC_HOST="${AIOS_BACKUP_SRC:-leif@${LAN_PREFIX:-}.29}"
 SRC_DIR="backups/aios/"
-DEST="${AIOS_BACKUP_DEST:-$HOME/backups/aios-mirror}"
+# AIOS_BACKUP_DEST is the tests' override; AIOS_MIRROR_DIR is the .env key the
+# watchdog reads too. One name each: load_env's `set -a` would let a .env key
+# spelled like the override overwrite it.
+DEST="${AIOS_BACKUP_DEST:-${AIOS_MIRROR_DIR:-$HOME/backups/aios-mirror}}"
 MAX_AGE_HOURS="${AIOS_BACKUP_MAX_AGE_HOURS:-36}"
 
 log() { print -r -- "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
