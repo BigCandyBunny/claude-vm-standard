@@ -35,6 +35,7 @@ from pathlib import Path
 DOMAIN = "justresults.no"
 ALIAS = "jrc"
 KEY_TYPE = "ssh-ed25519"
+REVOKED = "@revoked"
 
 
 class FleetKeyError(ValueError):
@@ -99,7 +100,8 @@ def build(
     Raises:
         FleetKeyError: On no machines, a machine listed twice, a machine with no
             ed25519 key, one with no PTR in `DOMAIN` or whose name and address
-            disagree, or a key that differs from one bb trusts for its names.
+            disagree, or a key that differs from one bb trusts for its names
+            or that bb has revoked (`@revoked ssh-ed25519 AAAA...` from `trusted`).
 
     Author: Leif Naess
     """
@@ -114,7 +116,10 @@ def build(
             raise FleetKeyError(f"{address} ({host}) is listed twice")
         short = fqdn.partition(".")[0]
         for name in (address, fqdn, f"{short}.{ALIAS}", short):
-            known = {k for k in trusted(name) if k.startswith(f"{KEY_TYPE} ")}
+            held = trusted(name)
+            if f"{REVOKED} {key}" in held:
+                raise FleetKeyError(f"{host}: bb has revoked its key for {name}")
+            known = {k for k in held if k.startswith(f"{KEY_TYPE} ")}
             # silent-ok: a name bb never connected to has nothing to contradict
             if known and key not in known:
                 raise FleetKeyError(
@@ -129,6 +134,8 @@ def trusted_keys(known_hosts: Path) -> Callable[[str], set[str]]:
     """A lookup of the keys a known_hosts file holds for a name, hashed or not.
 
     Through `ssh-keygen -F`, which matches hashed entries a text search misses.
+    A revoked key comes back as `@revoked ssh-ed25519 AAAA...`; a
+    `@cert-authority` line is skipped, being a CA key and not a host's.
 
     Author: Leif Naess
     """
@@ -143,11 +150,16 @@ def trusted_keys(known_hosts: Path) -> Callable[[str], set[str]]:
         # ssh-keygen -F exits 1 when the name is absent; anything else failed
         if r.returncode not in (0, 1):
             raise FleetKeyError(f"ssh-keygen -F {name} failed: {r.stderr.strip()}")
-        return {
-            " ".join(line.split()[1:3])
-            for line in r.stdout.splitlines()
-            if line and not line.startswith("#")
-        }
+        keys: set[str] = set()
+        for line in r.stdout.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split()
+            if fields[0] == REVOKED:
+                keys.add(" ".join([REVOKED, *fields[2:4]]))
+            elif not fields[0].startswith("@"):  # @cert-authority signs, not a host key
+                keys.add(" ".join(fields[1:3]))
+        return keys
 
     return lookup
 

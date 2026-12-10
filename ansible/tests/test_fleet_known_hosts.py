@@ -131,6 +131,14 @@ def test_a_key_bb_trusts_the_same_passes_and_other_types_are_ignored() -> None:
     assert out.splitlines() == [f"192.0.2.25,ai.justresults.no,ai.jrc {K_AI}"]
 
 
+def test_a_key_bb_has_revoked_is_refused() -> None:
+    def trusted(name: str) -> set[str]:
+        return {f"@revoked {K_AI}"} if name == "192.0.2.25" else set()
+
+    with pytest.raises(fkh.FleetKeyError, match="revoked"):
+        fkh.build([("192.0.2.25", K_AI)], _ptr, _forward, trusted)
+
+
 def test_the_same_machine_twice_is_refused() -> None:
     with pytest.raises(fkh.FleetKeyError, match="twice"):
         fkh.build([("192.0.2.25", K_AI), ("192.0.2.25", K_AI)], _ptr, _forward, _none)
@@ -164,6 +172,14 @@ def test_trusted_keys_are_read_through_ssh_keygen(tmp_path: Path) -> None:
     assert "ai.justresults.no" not in kh.read_text()
     assert fkh.trusted_keys(kh)("ai.justresults.no") == {K_VB}
     assert fkh.trusted_keys(kh)("vbtpro.justresults.no") == set()
+
+
+def test_a_revoked_key_is_marked_and_a_ca_key_is_not_a_host_key(tmp_path: Path) -> None:
+    # Review of 17a30a9: split()[1:3] read `@revoked h ssh-ed25519 K` as
+    # "h ssh-ed25519", which the ed25519 filter then dropped unseen.
+    kh = tmp_path / "known_hosts"
+    kh.write_text(f"@revoked 192.0.2.25 {K_AI}\n@cert-authority 192.0.2.25 {K_VB}\n")
+    assert fkh.trusted_keys(kh)("192.0.2.25") == {f"@revoked {K_AI}"}
 
 
 def _tasks(path: Path) -> list[dict[str, object]]:
@@ -217,9 +233,17 @@ def test_bb_is_read_on_its_own_never_in_the_delegated_loop() -> None:
     # `localhost` got bb's own key (the local connection was reused); the
     # anchor refused bb-laptop's line before anything was written.
     setups = [t for t in _tasks(PLAYBOOK) if "ansible.builtin.setup" in t]
-    looped = [t for t in setups if "loop" in t]
-    assert len(looped) == 1
-    assert looped[0]["loop"] == "{{ groups['claude_vms'] + groups['author_hosts'] }}"
     alone = [t for t in setups if "loop" not in t]
     assert [t.get("delegate_to") for t in alone] == ["localhost"]
     assert all(t.get("delegate_facts") is True for t in setups)
+
+
+def test_a_sleeping_laptop_cannot_end_the_play_but_a_silent_vm_does() -> None:
+    # Review of 17a30a9: an unreachable item in a run_once task marks every
+    # host failed unless ignore_errors is set (ignore_unreachable is not
+    # enough), so a laptop in the VMs' loop ended the play before the warning.
+    setups = [t for t in _tasks(PLAYBOOK) if "ansible.builtin.setup" in t]
+    by_loop = {t["loop"]: t for t in setups if "loop" in t}
+    assert set(by_loop) == {"{{ groups['claude_vms'] }}", "{{ groups['author_hosts'] }}"}
+    assert by_loop["{{ groups['author_hosts'] }}"].get("ignore_errors") is True
+    assert "ignore_errors" not in by_loop["{{ groups['claude_vms'] }}"]

@@ -63,7 +63,10 @@ play whose every host fails ends the playbook, so either order couples a bad lap
 The weekly verify reports drift instead.)
 
 1. Gather `ssh_pub_keys` from `claude_vms`, `bb-laptop` and localhost (bb). A sleeping .16 is
-   allowed: `ignore_unreachable`, as in the author-hosts play.
+   allowed: `ignore_unreachable`, as in the author-hosts play. (Review of 17a30a9: in a run-once
+   task that alone does not suffice, since an unreachable item marks every host failed unless
+   `ignore_errors` is set. The laptops are read in a task of their own with `ignore_errors`; the
+   VMs' task stays strict. Probed with the laptop at 192.0.2.1: warning, 6 lines, rc=0.)
 2. Build the file once, on bb.
 3. Write the file and the config block on all seven. .16 has no `~/.ssh/config`, so it is created
    with mode 0600. bb's config is edited by hand; the block goes above that content and leaves it

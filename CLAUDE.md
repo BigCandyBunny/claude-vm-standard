@@ -131,7 +131,7 @@ python3 -m pytest ansible/tests/test_disk_check.py    # 40 tests; disk fill and 
 python3 -m pytest ansible/tests/test_host_contract.py # 54 tests; each host's contract: load, probe, judge
 ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
 python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
-python3 -m pytest ansible/tests/test_fleet_known_hosts.py # 22 tests; the fleet known_hosts builder and its wiring
+python3 -m pytest ansible/tests/test_fleet_known_hosts.py # 26 tests; the fleet known_hosts builder and its wiring
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:

@@ -23,8 +23,8 @@
 - name: Pin every machine's SSH host key in the user's ~/.ssh/known_hosts.fleet
   hosts: claude_vms:author_hosts:localhost
   gather_facts: false
-  # A sleeping laptop is warned about, as in the deploy's author-hosts play;
-  # an unanswered VM or bb fails the assert below.
+  # A sleeping laptop is warned about and left out of every file; a silent VM
+  # ends the run at the first task, and bb without a key fails the assert.
   ignore_unreachable: true
   vars:
     fleet_file: "~/.ssh/known_hosts.fleet"
@@ -34,17 +34,33 @@
     fleet_machines: "{{ fleet_required + groups['author_hosts'] }}"
   tasks:
     # Delegated and run once, so a `--limit vm-225` run still writes the whole
-    # fleet's keys rather than a file of one line. bb is read in a task of its
-    # own: in one loop, every item after `localhost` got bb's key (the local
-    # connection was reused; 2026-12-10 canary, caught by the builder's anchor).
-    - name: Read every remote machine's ed25519 host key, also outside --limit
+    # fleet's keys rather than a file of one line. Three tasks, not one loop:
+    # - bb alone: in one loop, every item after `localhost` got bb's key (the
+    #   local connection was reused; 2026-12-10 canary, caught by the anchor).
+    # - the laptops apart, with ignore_errors: an unreachable item in a
+    #   run_once task marks every host failed unless ignore_errors is set
+    #   (ignore_unreachable is not enough), which ended the play before the
+    #   warning (review of 17a30a9, probed with --check).
+    # - the VMs strict: a silent VM ends the run, before anything is written.
+    - name: Read every VM's ed25519 host key, also outside --limit
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", "ssh_pub_keys"]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      run_once: true
+      loop: "{{ groups['claude_vms'] }}"
+
+    - name: Read each laptop's ed25519 host key, if it answers
       ansible.builtin.setup:
         gather_subset: ["!all", "!min", "ssh_pub_keys"]
       delegate_to: "{{ item }}"
       delegate_facts: true
       run_once: true
       ignore_unreachable: true
-      loop: "{{ groups['claude_vms'] + groups['author_hosts'] }}"
+      # failed_when cannot do this: run_once checks ignore_errors itself, and
+      # unreachable is not failed (ansible-core strategy/linear.py).
+      ignore_errors: true  # noqa: ignore-errors
+      loop: "{{ groups['author_hosts'] }}"
 
     - name: Read bb's own ed25519 host key
       ansible.builtin.setup:
