@@ -1198,3 +1198,49 @@
           yazi's previews and LazyVim's find/grep degrade silently without them;
           re-run provision-devtools.yml.
         success_msg: "all {{ dep_probe.results | length }} dependencies resolve."
+
+# known-hosts.yml writes ~/.ssh/known_hosts.fleet and the `Host *` block that
+# makes ssh read it. Weekly, through vm-verify: every VM's file holds every
+# VM's live key, and ssh on each still reads the file. An inventory of only
+# localhost (negative-tests.sh) matches no host here, so fixtures skip it.
+- name: Verify every VM pins the fleet's SSH host keys
+  hosts: "{{ verify_known_hosts_hosts | default('claude_vms') }}"
+  gather_facts: true
+  gather_subset: ["!all", "!min", "ssh_pub_keys"]
+  tags: [known_hosts]
+  tasks:
+    - name: Read ~/.ssh/known_hosts.fleet
+      ansible.builtin.slurp:
+        src: "~/.ssh/known_hosts.fleet"
+      register: fleet_file
+
+    - name: Every VM's live ed25519 key is in the file under its address
+      ansible.builtin.assert:
+        that: >-
+          fleet_lines
+          | select('match', (hostvars[item].ansible_host ~ ',') | regex_escape)
+          | select('search', ('ssh-ed25519 ' ~ hostvars[item].ansible_ssh_host_key_ed25519_public) | regex_escape)
+          | list | length == 1
+        fail_msg: >-
+          ~/.ssh/known_hosts.fleet on {{ inventory_hostname }} has no line pinning
+          {{ item }} ({{ hostvars[item].ansible_host }}) to its live key; run
+          ansible-playbook known-hosts.yml
+        quiet: true
+      vars:
+        fleet_lines: "{{ (fleet_file.content | b64decode).splitlines() }}"
+      loop: "{{ ansible_play_hosts }}"
+
+    - name: Read what ssh will actually use for a fleet name
+      ansible.builtin.command:
+        cmd: /usr/bin/ssh -G bb.justresults.no
+      register: fleet_ssh_g
+      changed_when: false
+      check_mode: false
+
+    - name: Ssh reads known_hosts.fleet after the user's own known_hosts
+      ansible.builtin.assert:
+        that: fleet_ssh_g.stdout is search('(?m)^userknownhostsfile \S*known_hosts \S*known_hosts\.fleet$')
+        fail_msg: >-
+          ssh on {{ inventory_hostname }} does not read known_hosts.fleet after
+          known_hosts; an earlier UserKnownHostsFile in ~/.ssh/config wins
+        quiet: true

@@ -27,6 +27,9 @@ import yaml
 ANSIBLE = Path(__file__).resolve().parents[1]
 PLAYBOOK = ANSIBLE / "deploy-claude-standard.yml"
 STATIC = ANSIBLE / "inventory" / "author_hosts.yml"
+KNOWN_HOSTS_PLAY = (
+    "Pin every machine's SSH host key in the user's ~/.ssh/known_hosts.fleet"
+)
 AUTHOR_PLAY = "Pull the standard on the author hosts (git, never the mirror)"
 
 
@@ -271,6 +274,13 @@ def test_no_play_sends_the_mirror_or_apt_to_author_hosts() -> None:
         for play in yaml.safe_load(book.read_text()) or []:
             hosts = str(play.get("hosts", ""))
             if play.get("name") == AUTHOR_PLAY:
+                continue
+            if book.name == "known-hosts.yml" and play.get("name") == KNOWN_HOSTS_PLAY:
+                # writes ~/.ssh/known_hosts.fleet and one ssh config block on
+                # every machine, the laptop included; never the mirror or apt
+                text = yaml.safe_dump(play.get("tasks", []))
+                for banned in ("synchronize", "ansible.builtin.apt", ".claude"):
+                    assert banned not in text, f"{KNOWN_HOSTS_PLAY} uses {banned}"
                 continue
             assert "author_hosts" not in hosts and "bb-laptop" not in hosts, (
                 f"{book.name}: {play.get('name')} targets {hosts}"

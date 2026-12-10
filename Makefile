@@ -30,7 +30,7 @@ syntax:
 # Only the suites a machine with no fleet access can run. Every one of these
 # builds its own fixture and asserts against the REAL artifact.
 test:
-	python3 -m pytest ansible/tests/test_proxmox_tag.py ansible/tests/test_insights_summary.py ansible/tests/test_update_playbook.py ansible/tests/test_lazy_lock.py ansible/tests/test_claude_update_playbook.py ansible/tests/test_merge_settings.py ansible/tests/test_deploy_mirror.py ansible/tests/test_deploy_memory.py ansible/tests/test_deploy_floor.py ansible/tests/test_deploy_mcp.py ansible/tests/test_verify_sshself_smoke.py ansible/tests/test_author_hosts.py ansible/tests/test_vm_usage.py ansible/tests/test_disk_check.py ansible/tests/test_host_contract.py ansible/tests/test_interpreter_pin.py -q
+	python3 -m pytest ansible/tests/test_proxmox_tag.py ansible/tests/test_insights_summary.py ansible/tests/test_update_playbook.py ansible/tests/test_lazy_lock.py ansible/tests/test_claude_update_playbook.py ansible/tests/test_merge_settings.py ansible/tests/test_deploy_mirror.py ansible/tests/test_deploy_memory.py ansible/tests/test_deploy_floor.py ansible/tests/test_deploy_mcp.py ansible/tests/test_verify_sshself_smoke.py ansible/tests/test_author_hosts.py ansible/tests/test_vm_usage.py ansible/tests/test_disk_check.py ansible/tests/test_host_contract.py ansible/tests/test_interpreter_pin.py ansible/tests/test_fleet_known_hosts.py -q
 	ansible/tests/shell-negative-tests.sh
 	ansible/tests/devtools-negative-tests.sh
 	ansible/tests/digest-negative-tests.sh

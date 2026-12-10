@@ -50,6 +50,8 @@ ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
 ansible/harden-ssh.yml               # key-only sshd; serial:1, asserts what the host OFFERS
+ansible/known-hosts.yml              # every machine's host key in ~/.ssh/known_hosts.fleet; run on its own, verify checks it
+ansible/files/fleet_known_hosts.py   # builds that file on bb; refuses a key bb's own known_hosts contradicts
 ansible/inventory/proxmox_tag.py     # dynamic inventory from Proxmox tags
 ansible/files/settings.standard.json # the curated settings merged into each VM; its env pins every model alias
 ansible/files/merge_settings.py      # that merge, and the prune of what the standard retired; runs on bb
@@ -129,6 +131,7 @@ python3 -m pytest ansible/tests/test_disk_check.py    # 40 tests; disk fill and 
 python3 -m pytest ansible/tests/test_host_contract.py # 54 tests; each host's contract: load, probe, judge
 ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
 python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
+python3 -m pytest ansible/tests/test_fleet_known_hosts.py # 22 tests; the fleet known_hosts builder and its wiring
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:

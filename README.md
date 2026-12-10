@@ -372,6 +372,43 @@ ansible-playbook provision-shell.yml                  # the fleet
 ansible-playbook verify.yml --tags shell              # assert it stayed converged
 ```
 
+## Fleet SSH host keys — `known-hosts.yml`
+
+Every machine (the VMs, `bb-laptop` and bb itself) gets `~/.ssh/known_hosts.fleet`, one line per
+machine pinning its ed25519 key under its address, `<name>.justresults.no` and `<name>.jrc`, and a
+`Host *` block at the top of `~/.ssh/config` that makes ssh read it after the user's own file:
+
+```
+Host *
+  UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts.fleet
+```
+
+Why: on 2026-12-10, after the LAN renumber, yolo's report on vm-222 failed to reach vm-225 with
+`Host key verification failed`. Nothing managed host keys between machines.
+
+- **User-level, not `/etc/ssh/ssh_known_hosts`.** `sudo` needs a password on bb and the laptop, and
+  every push between machines runs as the user. Root and service accounts do not get the file.
+- **Refuse, never drop.** `files/fleet_known_hosts.py` builds the file on bb and fails on a machine
+  with no key, no PTR record in `justresults.no`, a name whose address points elsewhere, or a key
+  that **differs from the one bb's own `~/.ssh/known_hosts` holds** for that address or name. That
+  anchor matters because Ansible connects with `host_key_checking = False`.
+- **Every VM and bb must answer;** a sleeping laptop is warned about and left out until the next run.
+- **`--limit` still writes the whole fleet:** the keys are read by a delegated, run-once `setup`.
+- **Proved, not assumed:** the play asserts with `ssh -G` that ssh reads both files, the user's first.
+- **Run on its own, not by the deploy.** The deploy's author-hosts play must stay last, and a play
+  whose every host fails ends the playbook, so importing it would couple a bad laptop to the keys.
+  `verify.yml --tags known_hosts` checks every VM weekly, so a renumber or a new VM is a FAIL until
+  this is run. Tests: `tests/test_fleet_known_hosts.py`.
+
+```bash
+ansible-playbook known-hosts.yml --check --diff --limit vm-428   # dry run, one host
+ansible-playbook known-hosts.yml                                 # every machine
+ansible-playbook verify.yml --tags known_hosts                   # assert it stayed so
+```
+
+Rollback, per machine: delete `~/.ssh/known_hosts.fleet` and the block marked
+`ANSIBLE MANAGED BLOCK: fleet known hosts`. The users' own `known_hosts` files are never written.
+
 ## The dev-tools standard — yazi, lazygit, LazyVim
 
 `ansible-playbook provision-devtools.yml` installs `yazi` (with `ya`), `lazygit`, Neovim with the
