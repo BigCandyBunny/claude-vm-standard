@@ -137,4 +137,27 @@ The users' own `known_hosts` files are never written.
 
 ## 6. Outcome
 
-_To be recorded after Phase 2 and Phase 3._
+2026-12-10.
+
+**Phase 1:** PR #21, merged as 5e100d7. Adversary review NO-GO on 17a30a9: a sleeping laptop ended
+the play (run_once marks every host failed unless `ignore_errors`), and `@revoked` lines were
+misread. Both were fixed in 97fcb17, and the delta review was GO.
+
+**Phase 2:**
+- `preflight.sh` 19/19 (after a `pull --ff-only` of the golden checkout).
+- Canary on vm-428: rc=0, 7 lines, and `ssh -G` lists `known_hosts` then `known_hosts.fleet`.
+- Fleet run: rc=0, every machine changed. Rerun: rc=0, changed=0 on all 7.
+- `verify.yml --tags known_hosts`: rc=0 on the 5 VMs.
+- Host-key matrix, `ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts.fleet`
+  from each machine to the other six:
+  - By name: all 36 connections from bb and the five VMs pass (`ok` or `Permission denied`).
+  - The laptop's six fail before any host key is checked, with `Could not resolve hostname`.
+  - The same six from the laptop by address: all `Permission denied`, so every key verifies.
+  - 42/42 host keys verify.
+- Found, not caused, by this: the laptop's `/etc/systemd/resolved.conf` has
+  `DNS=<lan>.1 1.1.1.1` in one global scope. resolved had switched to 1.1.1.1, which has no LAN
+  names, so the laptop resolves no `justresults.no` or `.jrc` name. Fixing it needs sudo there.
+
+**Phase 3:** yolo PR #51, merged as 6528d19 and deployed on vm-222. `HOST = "ai.justresults.no"`.
+From vm-222 that name resolves to .25, and BatchMode ssh to it returns rc=0. The first scheduled
+report is on 2026-12-11.
