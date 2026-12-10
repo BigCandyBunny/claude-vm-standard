@@ -1,0 +1,153 @@
+---
+# Pin every machine's SSH host key under its address and names, in the user's
+# own ~/.ssh/known_hosts.fleet, on the VMs, the author hosts and bb itself.
+# Plan and measurements: docs/plans/fleet-known-hosts-plan.md.
+#
+# 2026-12-10: after the LAN renumber, yolo's report on vm-222 failed to reach
+# vm-225 with `Host key verification failed`. Nothing managed host keys
+# between machines, so every renumber or new host broke a push between two of
+# them until someone added a line by hand.
+#
+# User-level, not /etc/ssh/ssh_known_hosts: sudo needs a password on bb and on
+# the laptop, and every push between machines runs as the user (yolo, Hermes
+# cron, the watchdog). files/fleet_known_hosts.py builds the file and refuses,
+# rather than drops, a machine it cannot name or a key that contradicts the one
+# bb already trusts: Ansible itself connects with host_key_checking off.
+#
+# Run on its own, not imported by the deploy: the deploy's author-hosts play
+# must stay last (tests/test_author_hosts.py), and a play whose every host
+# fails ends the playbook, so either order couples a bad laptop to the keys.
+# verify.yml --tags known_hosts checks every VM weekly, so a renumber or a new
+# VM shows as a FAIL until this is run. tests/test_fleet_known_hosts.py.
+
+- name: Pin every machine's SSH host key in the user's ~/.ssh/known_hosts.fleet
+  hosts: claude_vms:author_hosts:localhost
+  gather_facts: false
+  # A sleeping laptop is warned about and left out of every file; a silent VM
+  # ends the run at the first task, and bb without a key fails the assert.
+  ignore_unreachable: true
+  vars:
+    fleet_file: "~/.ssh/known_hosts.fleet"
+    # The control node, as the builder resolves it (localhost has no address).
+    fleet_control_node: "bb.justresults.no"
+    fleet_required: "{{ groups['claude_vms'] + ['localhost'] }}"
+    fleet_machines: "{{ fleet_required + groups['author_hosts'] }}"
+  tasks:
+    # Delegated and run once, so a `--limit vm-225` run still writes the whole
+    # fleet's keys rather than a file of one line. Three tasks, not one loop:
+    # - bb alone: in one loop, every item after `localhost` got bb's key (the
+    #   local connection was reused; 2026-12-10 canary, caught by the anchor).
+    # - the laptops apart, with ignore_errors: an unreachable item in a
+    #   run_once task marks every host failed unless ignore_errors is set
+    #   (ignore_unreachable is not enough), which ended the play before the
+    #   warning (review of 17a30a9, probed with --check).
+    # - the VMs strict: a silent VM ends the run, before anything is written.
+    - name: Read every VM's ed25519 host key, also outside --limit
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", "ssh_pub_keys"]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      run_once: true
+      loop: "{{ groups['claude_vms'] }}"
+
+    - name: Read each laptop's ed25519 host key, if it answers
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", "ssh_pub_keys"]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      run_once: true
+      ignore_unreachable: true
+      # failed_when cannot do this: run_once checks ignore_errors itself, and
+      # unreachable is not failed (ansible-core strategy/linear.py).
+      ignore_errors: true  # noqa: ignore-errors
+      loop: "{{ groups['author_hosts'] }}"
+
+    - name: Read bb's own ed25519 host key
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", "ssh_pub_keys"]
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
+    - name: Refuse to pin without the key of every VM and of bb
+      ansible.builtin.assert:
+        that: hostvars[item].ansible_ssh_host_key_ed25519_public is defined
+        fail_msg: "{{ item }}: no ed25519 host key was read; every VM and bb must answer"
+        quiet: true
+      run_once: true
+      loop: "{{ fleet_required }}"
+
+    - name: Warn that a laptop whose key was not read is left out until the next run
+      ansible.builtin.debug:
+        msg: "WARNING: no host key was read from {{ item }} (asleep, or setup failed: see above); known_hosts.fleet has no line for it until the next run"
+      when: hostvars[item].ansible_ssh_host_key_ed25519_public is not defined
+      run_once: true
+      loop: "{{ groups['author_hosts'] }}"
+
+    - name: Build known_hosts.fleet once, on bb, anchored on bb's own known_hosts
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/files/fleet_known_hosts.py"
+        stdin: "{{ fleet_input | to_json }}"
+      vars:
+        fleet_input: >-
+          {%- set out = [] -%}
+          {%- for h in fleet_machines
+                if hostvars[h].ansible_ssh_host_key_ed25519_public is defined -%}
+          {%- set _ = out.append([
+                fleet_control_node if h == 'localhost' else hostvars[h].ansible_host,
+                'ssh-ed25519 ' ~ hostvars[h].ansible_ssh_host_key_ed25519_public]) -%}
+          {%- endfor -%}
+          {{ out }}
+      delegate_to: localhost
+      run_once: true
+      register: fleet_known_hosts
+      changed_when: false
+      check_mode: false
+
+    - name: Ensure the ssh client directory exists
+      ansible.builtin.file:
+        path: "~/.ssh"
+        state: directory
+        mode: "0700"
+
+    - name: Write the fleet's host keys to ~/.ssh/known_hosts.fleet
+      ansible.builtin.copy:
+        content: "{{ fleet_known_hosts.stdout }}\n"
+        dest: "{{ fleet_file }}"
+        mode: "0644"
+
+    # `Host *`, not a bare line: a later BOF block (provision-shell.yml writes
+    # the control-node `Match final` one) would otherwise swallow a bare line
+    # into its own scope. Inside `Host *` it applies wherever it ends up; the
+    # check below proves it with ssh -G rather than by reading the file. The
+    # user's own file stays first, so a key learned on first use is written
+    # there, never into the managed one.
+    - name: Make ssh read known_hosts.fleet after the user's own known_hosts
+      ansible.builtin.blockinfile:
+        path: "~/.ssh/config"
+        create: true
+        mode: "0600"
+        insertbefore: BOF
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: fleet known hosts"
+        block: |
+          Host *
+            UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts.fleet
+        validate: "/usr/bin/ssh -G -F %s localhost"
+
+    - name: Read what ssh will actually use for a fleet name
+      ansible.builtin.command:
+        cmd: "/usr/bin/ssh -G {{ fleet_control_node }}"
+      register: fleet_ssh_g
+      changed_when: false
+      check_mode: false
+
+    - name: Fail unless ssh reads both files, the user's own first
+      ansible.builtin.assert:
+        that: fleet_ssh_g.stdout is search('(?m)^userknownhostsfile \S*known_hosts \S*known_hosts\.fleet$')
+        fail_msg: >-
+          ssh does not read known_hosts.fleet after known_hosts; an earlier
+          UserKnownHostsFile in ~/.ssh/config wins (first value obtained):
+          {{ fleet_ssh_g.stdout_lines | select('search', '^userknownhostsfile') | list }}
+        quiet: true
+      # Under --check the block is not written yet, so ssh -G cannot show it.
+      when: not ansible_check_mode
