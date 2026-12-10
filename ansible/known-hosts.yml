@@ -77,9 +77,9 @@
       run_once: true
       loop: "{{ fleet_required }}"
 
-    - name: Warn that a laptop which did not answer is left out until the next run
+    - name: Warn that a laptop whose key was not read is left out until the next run
       ansible.builtin.debug:
-        msg: "WARNING: {{ item }} did not answer; known_hosts.fleet has no line for it until the next run"
+        msg: "WARNING: no host key was read from {{ item }} (asleep, or setup failed: see above); known_hosts.fleet has no line for it until the next run"
       when: hostvars[item].ansible_ssh_host_key_ed25519_public is not defined
       run_once: true
       loop: "{{ groups['author_hosts'] }}"

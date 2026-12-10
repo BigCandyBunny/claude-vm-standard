@@ -390,7 +390,7 @@ Why: on 2026-12-10, after the LAN renumber, yolo's report on vm-222 failed to re
   every push between machines runs as the user. Root and service accounts do not get the file.
 - **Refuse, never drop.** `files/fleet_known_hosts.py` builds the file on bb and fails on a machine
   with no key, no PTR record in `justresults.no`, a name whose address points elsewhere, or a key
-  that **differs from the one bb's own `~/.ssh/known_hosts` holds** (or has `@revoked`) for that address or name. That
+  that **differs from the one bb's own `~/.ssh/known_hosts` holds** for that address or name, or that bb marks `@revoked`. That
   anchor matters because Ansible connects with `host_key_checking = False`.
 - **Every VM and bb must answer;** a sleeping laptop is warned about and left out of every file
   until the next run. A silent VM ends the run before anything is written. bb's own config is
