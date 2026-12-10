@@ -156,7 +156,12 @@ misread. Both were fixed in 97fcb17, and the delta review was GO.
   - 42/42 host keys verify.
 - Found, not caused, by this: the laptop's `/etc/systemd/resolved.conf` has
   `DNS=<lan>.1 1.1.1.1` in one global scope. resolved had switched to 1.1.1.1, which has no LAN
-  names, so the laptop resolves no `justresults.no` or `.jrc` name. Fixing it needs sudo there.
+  names, so the laptop resolves no `justresults.no` or `.jrc` name. The cause is Omarchy's
+  `/etc/NetworkManager/conf.d/20-omarchy-dns.conf`: its NetworkManager global DNS overrides every
+  connection's own, so a per-connection setting does nothing. Fixed by hand the same day (sudo)
+  with `21-lan-dns.conf`, which adds `[global-dns-domain-justresults.no]` and
+  `[global-dns-domain-jrc]`, both `servers=<lan>.1`. Every other name still goes to
+  `<lan>.1,1.1.1.1`. After it, the laptop's six pass by name too: 42/42 by name.
 
 **Phase 3:** yolo PR #51, merged as 6528d19 and deployed on vm-222. `HOST = "ai.justresults.no"`.
 From vm-222 that name resolves to .25, and BatchMode ssh to it returns rc=0. The first scheduled
