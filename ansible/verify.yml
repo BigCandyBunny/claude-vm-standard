@@ -1027,7 +1027,7 @@
           {{ micro_version }}.
         success_msg: "micro {{ micro_version }}."
 
-- name: Verify yazi, lazygit and LazyVim on every Ubuntu VM
+- name: Verify yazi, lazygit, LazyVim and gh on every Ubuntu VM
   hosts: "{{ verify_devtools_hosts | default('linux_vms') }}"
   gather_facts: true
   tags: [devtools]
@@ -1039,6 +1039,11 @@
     lazygit_version: "0.65.1"
     nvim_version: "0.12.5"
     tree_sitter_version: "0.27.0"
+    # A floor: gh is unpinned, see provision-devtools.yml.
+    gh_min_version: "2.107.0"
+    # gh ships often: 35 days was the longest gap in the 60 releases to
+    # 2026-12-10. The same bound as GH_MAX_AGE_DAYS in estate-watchdog.sh.
+    gh_max_age_days: 75
     nvim_root: /opt/nvim-linux-x86_64
     devtools_home: "{{ ansible_user_dir }}"  # overridable; see the shell play
     nvim_bin: /usr/local/bin/nvim
@@ -1198,6 +1203,51 @@
           yazi's previews and LazyVim's find/grep degrade silently without them;
           re-run provision-devtools.yml.
         success_msg: "all {{ dep_probe.results | length }} dependencies resolve."
+
+    # gh is unpinned, so what is asserted is that something keeps it current:
+    # a gh that is not Ubuntu's 2.45.0, apt offering it from GitHub's repo, and
+    # unattended-upgrades switched on and allowed to take it. The origin is
+    # matched with its key: under Allowed-Origins the same value makes
+    # unattended-upgrade raise. Then the outcome, from the release date gh
+    # prints: whatever stops the upgrades, the installed release grows old. Not
+    # compared with the newest one, which would go red on every release day.
+    # The [gh] tag is what lets tests/devtools-negative-tests.sh drive these.
+    - name: Probe gh and what keeps it current
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - gh --version
+        - apt-cache policy gh
+        - apt-config dump
+      register: gh_probe
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      tags: [gh]
+
+    - name: Assert gh is current and stays so
+      vars:
+        gh_out: "{{ gh_probe.results | map(attribute='stdout', default='') | list }}"
+        gh_now: "{{ gh_out[0] | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('0', true) }}"
+        gh_released: "{{ gh_out[0] | regex_search('[0-9]{4}-[0-9]{2}-[0-9]{2}') | default('1970-01-01', true) }}"
+        gh_age: "{{ (now().replace(hour=0, minute=0, second=0, microsecond=0) - (gh_released | to_datetime('%Y-%m-%d'))).days }}"
+        gh_faults: >-
+          {{ ([] if gh_now is version(gh_min_version, '>=')
+              else ['gh ' ~ gh_now ~ ' is below the floor ' ~ gh_min_version ~ ' (0 means no gh)'])
+             + ([] if 'https://cli.github.com/packages' in gh_out[1]
+                else ['apt does not offer gh from cli.github.com'])
+             + ([] if gh_age | int <= gh_max_age_days
+                else ['the installed gh was released ' ~ gh_age ~ ' days ago, so its upgrades have stopped'])
+             + ([] if 'Unattended-Upgrade::Origins-Pattern:: "site=cli.github.com"' in gh_out[2]
+                      and 'APT::Periodic::Update-Package-Lists "1"' in gh_out[2]
+                      and 'APT::Periodic::Unattended-Upgrade "1"' in gh_out[2]
+                else ['unattended-upgrades will not upgrade gh']) }}
+      ansible.builtin.assert:
+        that: gh_faults | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ gh_faults | join('; ') }}.
+          Re-run provision-devtools.yml.
+        success_msg: "gh {{ gh_now }}, kept current by unattended-upgrades."
+      tags: [gh]
 
 # known-hosts.yml writes ~/.ssh/known_hosts.fleet and the `Host *` block that
 # makes ssh read it. Weekly, through vm-verify: every VM's file holds every

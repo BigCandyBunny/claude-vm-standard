@@ -45,7 +45,7 @@ does when it half-works, and make that case fail rather than warn.
 ```
 ansible/deploy-claude-standard.yml   # the deploy (preflight → sync)
 ansible/provision-shell.yml          # the shell standard: starship + micro + dotfiles + ssh config
-ansible/provision-devtools.yml       # yazi + lazygit + nvim/LazyVim + tree-sitter, pinned release assets
+ansible/provision-devtools.yml       # yazi + lazygit + nvim/LazyVim + tree-sitter, pinned release assets; gh, unpinned, from GitHub's apt repo
 ansible/verify.yml                   # assert-only; changed=0 on a healthy fleet
 ansible/update.yml                   # monthly patching of the Linux estate
 ansible/bootstrap-sudo.yml           # one-off, --ask-become-pass
@@ -82,7 +82,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 560 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 613 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -132,6 +132,8 @@ python3 -m pytest ansible/tests/test_host_contract.py # 54 tests; each host's co
 ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
 python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
 python3 -m pytest ansible/tests/test_fleet_known_hosts.py # 26 tests; the fleet known_hosts builder and its wiring
+python3 -m pytest ansible/tests/test_gh_standard.py    # 11 tests; gh: the play's order against Ubuntu's 2.45.0, bb's monthly upgrade
+ansible/tests/gh-current-tests.sh                      # 5 tests; the watchdog's "gh on bb": a release grown old
 ```
 
 Scheduled on bb, and each one watched by the estate watchdog rather than trusted:

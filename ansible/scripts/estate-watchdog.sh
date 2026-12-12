@@ -78,6 +78,10 @@ REPORT="${WATCHDOG_REPORT:-$HOME/.estate-watchdog-report.md}"
 # a bare `gh` is not found. Verified 2026-08-13 that gh's keyring auth DOES work
 # from a stripped environment, so no token needs to live in a file for this.
 GH="${WATCHDOG_GH:-/opt/homebrew/bin/gh}"
+# How old the installed release may be: see check_gh_current. 35 days was the
+# longest gap in the 60 releases to 2026-12-10, plus a month between upgrades.
+# verify.yml's gh_max_age_days is the same bound for the VMs.
+GH_MAX_AGE_DAYS="${WATCHDOG_GH_MAX_AGE_DAYS:-75}"
 
 # Repos expected to hold a green gate. This list is the rollout, and it grows as
 # `/ci-standard scaffold` lands each repo — deliberately explicit rather than
@@ -594,6 +598,23 @@ check_ci() {
     echo "no run on $branch for any active workflow"; return 1; }
   echo "$branch green (${(j:, :)ok_wf})"
   return 0
+}
+
+# The control node's own gh, which monthly-update.sh upgrades through brew. A
+# live read: gh prints its release date, so an upgrade that stopped working
+# shows as a release grown old. `brew upgrade gh` by hand clears it at once.
+check_gh_current() {
+  local out released age
+  out=$("$GH" --version 2>&1) || { echo "gh does not run: ${out:0:80}"; return 1; }
+  released=$(print -r -- "$out" | sed -nE '1s/^gh version .*\(([0-9]{4}-[0-9]{2}-[0-9]{2})\).*$/\1/p')
+  [[ -n "$released" ]] || { echo "no release date in: ${out:0:80}"; return 1; }
+  age=$("$PY" -c 'import datetime as d, sys; print((d.date.today() - d.date(*map(int, sys.argv[1].split("-")))).days)' "$released") || {
+    echo "cannot compute the age of $released"; return 1; }
+  if (( age > GH_MAX_AGE_DAYS )); then
+    echo "installed release is $age days old ($released) — run: brew upgrade gh"
+    return 1
+  fi
+  echo "gh ${${(z)out}[3]}, released $released"
 }
 
 # --- justresults.no analytics ----------------------------------------------
@@ -1397,6 +1418,8 @@ run_checks() {
            aios-backup-pull estate-watchdog estate-watchdog-catchup vm-verify; do
     check "$a" check_agent "$a"
   done
+
+  check "gh on bb" check_gh_current
 
   print -r -- ""
   print -r -- "## GitHub — CI gates"

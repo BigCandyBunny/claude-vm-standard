@@ -130,9 +130,50 @@ build_fixture
 printf 'cccccccccccccccccccccccccccccccccccccccc\n' > "$FIXTURE/.local/share/nvim/lazy/gitsigns.nvim/.git/HEAD"
 run_case "one plugin off its locked commit" "gitsigns.nvim: at cccccccccccc"
 
+# 6c. gh. Its checks carry their own tag, so stub binaries can drive them here
+#     without the Linux tools the rest of the play probes. Args: the version gh
+#     reports, the repo apt knows, the unattended setting, its periodic switch,
+#     and optionally the index switch and the age of the gh release in days.
+gh_case() {
+  local name="$1" expect="$2" version="$3" repo="$4" origin="$5" periodic="$6"
+  local lists="${7:-1}" age="${8:-5}" released bin out rc
+  released=$(python3 -c 'import datetime as d, sys; print(d.date.today() - d.timedelta(int(sys.argv[1])))' "$age")
+  bin="$(dirname "$FIXTURE")/bin"
+  rm -rf "$bin" && mkdir -p "$bin"
+  printf '#!/bin/sh\n[ -n "%s" ] || exit 127\necho "gh version %s (%s)"\n' "$version" "$version" "$released" > "$bin/gh"
+  printf '#!/bin/sh\necho "     %s 500"\necho "        500 %s stable/main amd64 Packages"\n' "$version" "$repo" > "$bin/apt-cache"
+  printf '#!/bin/sh\necho '"'"'Unattended-Upgrade::%s;'"'"'\necho '"'"'APT::Periodic::Update-Package-Lists "%s";'"'"'\necho '"'"'APT::Periodic::Unattended-Upgrade "%s";'"'"'\n' "$origin" "$lists" "$periodic" > "$bin/apt-config"
+  chmod +x "$bin"/*
+  out=$(PATH="$bin:$PATH" ansible-playbook verify.yml --tags gh \
+          -e verify_devtools_hosts=localhost -i localhost, -c local 2>&1)
+  rc=$?
+  if [ -z "$expect" ]; then
+    if [ $rc -eq 0 ] && grep -qF "gh $version, kept current" <<<"$out"; then
+      printf 'PASS  %s\n' "$name"; PASS=$((PASS + 1)); return
+    fi
+  elif [ $rc -ne 0 ] && grep -qF "$expect" <<<"$out"; then
+    printf 'PASS  %s\n' "$name"; PASS=$((PASS + 1)); return
+  fi
+  printf 'FAIL  %s\n      rc=%s, expected: %s\n' "$name" "$rc" "${expect:-a pass}"
+  FAIL=$((FAIL + 1))
+}
+GH_REPO=https://cli.github.com/packages
+UBUNTU=http://archive.ubuntu.com/ubuntu
+ORIGIN='Origins-Pattern:: "site=cli.github.com"'
+gh_case "a current gh from GitHub's repo passes" "" 2.107.0 "$GH_REPO" "$ORIGIN" 1
+gh_case "a later gh passes: a floor, not a pin" "" 3.0.1 "$GH_REPO" "$ORIGIN" 1
+gh_case "Ubuntu's gh 2.45.0" "is below the floor" 2.45.0 "$GH_REPO" "$ORIGIN" 1
+gh_case "no gh at all" "is below the floor" "" "$GH_REPO" "$ORIGIN" 1
+gh_case "gh without GitHub's repo" "does not offer gh from cli.github.com" 2.107.0 "$UBUNTU" "$ORIGIN" 1
+gh_case "gh left out of unattended-upgrades" "will not upgrade gh" 2.107.0 "$GH_REPO" 'Origins-Pattern:: "o=Ubuntu"' 1
+gh_case "the origin under Allowed-Origins, which breaks the upgrade run" "will not upgrade gh" 2.107.0 "$GH_REPO" 'Allowed-Origins:: "site=cli.github.com"' 1
+gh_case "the daily index refresh switched off" "will not upgrade gh" 2.107.0 "$GH_REPO" "$ORIGIN" 1 0
+gh_case "a gh that stopped moving" "was released 90 days ago" 2.107.0 "$GH_REPO" "$ORIGIN" 1 1 90
+gh_case "unattended-upgrades switched off" "will not upgrade gh" 2.107.0 "$GH_REPO" "$ORIGIN" 0
+
 # 7. The pinned versions live in two files; this is what makes that safe.
 echo
-for var in yazi_version lazygit_version nvim_version tree_sitter_version nvim_root nvim_bin; do
+for var in yazi_version lazygit_version nvim_version tree_sitter_version gh_min_version nvim_root nvim_bin; do
   prov=$(grep -E "^\s+$var:" provision-devtools.yml | head -1 | tr -d ' "' | cut -d: -f2)
   veri=$(grep -E "^\s+$var:" verify.yml | head -1 | tr -d ' "' | cut -d: -f2)
   if [ -z "$prov" ] || [ -z "$veri" ]; then
