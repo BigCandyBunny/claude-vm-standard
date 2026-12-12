@@ -5,7 +5,7 @@ scripts/vm_isolation.py sends this file over ssh on stdin, so nothing is
 installed, and it prints one JSON document:
 
     python3 - keys                     the private keys held, the logins accepted
-    python3 - net                      listening ports, addresses, Tailscale SSH
+    python3 - net                      listening ports, addresses, router, Tailscale SSH
     python3 - reach '[["addr", 22]]'   which of these answer from here
     python3 - pve                      on the Proxmox node: the firewall's cover
 
@@ -150,7 +150,9 @@ def net() -> dict:
             own = tailscale_ports(_run("tailscale", "status", "--json"))
         except subprocess.CalledProcessError:
             pass  # tailscaled is down; run_ssh stays None, and the judge says so
+    routes = json.loads(_run("ip", "-j", "route", "show", "default"))
     return {
+        "router": routes[0].get("gateway") if routes else None,
         "ports": listening_ports(_run("ss", "-Htln"), own),
         **addresses(json.loads(_run("ip", "-j", "addr"))),
         "run_ssh": run_ssh,

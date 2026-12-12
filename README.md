@@ -422,19 +422,19 @@ and none of them can say whether the whole still holds. `verify.yml --tags isola
   has `restrict` and `command=`. Forwarding stays off, or both `permitopen=` and `permitlisten=` hold
   it to named loopback ports: the first limits only `-L`, the second only `-R`. Keys are read from
   the private files on each VM at run time, so nothing is listed here.
-- **Reach.** Each VM tries every TCP port the others listen on at that moment, over the LAN and the
-  tailnet, IPv4 and IPv6. A refusal counts as an answer: the packet got through.
+- **Reach.** Each VM tries every TCP port the others and the Proxmox node listen on at that moment,
+  over the LAN and the tailnet, IPv4 and IPv6. A refusal counts as an answer: the packet got through.
 - **The approved links answer, and nothing else does.** They are in `~/.config/vm-links.json` on bb,
   mode 600 and not in this repo, because the list is a map of the estate. No file, no check: it fails.
 - **Proxmox filters every running guest**, so a new VM without a rule file, `firewall=1` or its
   `claude_vms` tag is named.
 - **Tailscale SSH is off.** It ignores `authorized_keys`.
 
-A VM that cannot be asked, that reaches nothing at all (the Proxmox node is the control), or whose
+A VM that cannot be asked, that reaches nothing at all (its own router is the control), or whose
 answer cannot be true (no login key, port 22 not open, not read as root) is a failure. A laptop that
-is away is a note; one that refuses bb is a failure. It does not see UDP, keys kept outside `~/.ssh`,
-root's logins on bb and the laptop, the ports of a machine that is not a VM, what a `command=`
-program itself allows, or the port `tailscaled` opens for its own traffic, which no policy closes.
+is away is a note; one that refuses bb is a failure. It does not see UDP, IPv6 link-local addresses,
+keys kept outside `~/.ssh`, root's logins on bb and the laptop, the ports of any other machine, what a
+`command=` program itself allows, or the port `tailscaled` opens for its own traffic, which no policy closes.
 
 ```bash
 ansible-playbook verify.yml --tags isolation     # about 30 s

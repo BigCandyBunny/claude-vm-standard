@@ -179,6 +179,10 @@ def test_a_link_file_that_does_not_hold_up_is_refused(text: str) -> None:
 # --- what each VM is asked to try --------------------------------------------
 
 
+# what a VM must reach before its silence about the others counts for anything
+ROUTER = ("192.0.2.254", 53)
+
+
 def _net(
     ports: list[int],
     lan: list[str],
@@ -191,6 +195,7 @@ def _net(
         "tailnet": tailnet or [],
         "run_ssh": run_ssh,
         "has_tailscale": bool(tailnet),
+        "router": ROUTER[0],
     }
 
 
@@ -198,14 +203,11 @@ NETS = {
     "vm-901": _net([22], ["192.0.2.1"]),
     "vm-902": _net([9000], ["192.0.2.2", "2001:db8::2"], ["100.64.0.2"], False),
 }
-CONTROL = ("192.0.2.11", 8006)
 
 
 def test_a_vm_tries_every_port_of_every_other_vm_on_every_address() -> None:
-    got = iso.targets_for(
-        "vm-901", NETS, [("vm-901", "vm-902", 7443, "tailnet")], CONTROL
-    )
-    assert ["192.0.2.11", 8006] in got
+    got = iso.targets_for("vm-901", NETS, [("vm-901", "vm-902", 7443, "tailnet")])
+    assert list(ROUTER) in got
     for addr in ("192.0.2.2", "2001:db8::2", "100.64.0.2"):
         # its own listener, ssh whether it listens or not, and the approved port
         for port in (22, 9000, 7443):
@@ -218,14 +220,12 @@ def test_a_vm_tries_every_port_of_every_other_vm_on_every_address() -> None:
 
 
 def _reached(*rows: tuple[str, int, str]) -> list:
-    return [["192.0.2.11", 8006, "open"], *[list(r) for r in rows]]
+    return [[*ROUTER, "open"], *[list(r) for r in rows]]
 
 
 def test_nothing_reached_is_clean() -> None:
     rows = _reached(("192.0.2.2", 9000, "silent"))
-    got = iso.network_findings(
-        NETS, {"vm-901": rows, "vm-902": _reached()}, [], control=CONTROL
-    )
+    got = iso.network_findings(NETS, {"vm-901": rows, "vm-902": _reached()}, [])
     assert got == []
 
 
@@ -233,9 +233,7 @@ def test_nothing_reached_is_clean() -> None:
 def test_an_answer_outside_the_links_is_a_finding(answer: str) -> None:
     # a refusal is an answer: the packet got through, and only the service is absent
     rows = _reached(("192.0.2.2", 9000, answer), ("2001:db8::2", 9000, answer))
-    got = iso.network_findings(
-        NETS, {"vm-901": rows, "vm-902": _reached()}, [], control=CONTROL
-    )
+    got = iso.network_findings(NETS, {"vm-901": rows, "vm-902": _reached()}, [])
     assert got == ["vm-902: answers vm-901 on port 9000 over the lan (IPv4, IPv6)"]
 
 
@@ -243,9 +241,7 @@ def test_a_link_is_approved_for_its_own_network_and_direction_only() -> None:
     links = [("vm-901", "vm-902", 9000, "lan")]
     rows = _reached(("192.0.2.2", 9000, "open"), ("100.64.0.2", 9000, "open"))
     back = _reached(("192.0.2.1", 9000, "open"))
-    got = iso.network_findings(
-        NETS, {"vm-901": rows, "vm-902": back}, links, control=CONTROL
-    )
+    got = iso.network_findings(NETS, {"vm-901": rows, "vm-902": back}, links)
     assert got == [
         "vm-902: answers vm-901 on port 9000 over the tailnet (IPv4)",
         "vm-901: answers vm-902 on port 9000 over the lan (IPv4)",
@@ -255,7 +251,7 @@ def test_a_link_is_approved_for_its_own_network_and_direction_only() -> None:
 def test_an_approved_link_that_no_longer_answers_is_a_finding() -> None:
     links = [("vm-901", "vm-902", 9000, "lan")]
     got = iso.network_findings(
-        NETS, {"vm-901": _reached(), "vm-902": _reached()}, links, control=CONTROL
+        NETS, {"vm-901": _reached(), "vm-902": _reached()}, links
     )
     assert got == [
         "vm-902: does not answer vm-901 on port 9000 over the lan, which is an approved link: "
@@ -264,13 +260,27 @@ def test_an_approved_link_that_no_longer_answers_is_a_finding() -> None:
 
 
 def test_a_vm_that_reaches_nothing_at_all_has_proved_nothing() -> None:
-    rows = [["192.0.2.11", 8006, "silent"], ["192.0.2.2", 9000, "silent"]]
-    got = iso.network_findings(
-        NETS, {"vm-901": rows, "vm-902": _reached()}, [], control=CONTROL
-    )
+    rows = [[*ROUTER, "silent"], ["192.0.2.2", 9000, "silent"]]
+    got = iso.network_findings(NETS, {"vm-901": rows, "vm-902": _reached()}, [])
     assert got == [
-        "vm-901: cannot reach even the Proxmox node, so its silence about the other VMs proves nothing"
+        "vm-901: cannot reach even its own router, so its silence about the others proves nothing"
     ]
+
+
+def test_only_the_router_proves_that_a_vm_is_online() -> None:
+    rows = [[*ROUTER, "silent"], ["192.0.2.2", 9000, "open"]]
+    links = [("vm-901", "vm-902", 9000, "lan")]
+    got = iso.network_findings(NETS, {"vm-901": rows, "vm-902": _reached()}, links)
+    assert len(got) == 1
+    assert got[0].startswith("vm-901: cannot reach even its own router")
+
+
+def test_a_vm_without_a_router_has_proved_nothing_either() -> None:
+    nets = {**NETS, "vm-901": {**NETS["vm-901"], "router": None}}
+    assert all(None not in t for t in iso.targets_for("vm-901", nets, []))
+    got = iso.network_findings(nets, {"vm-901": [], "vm-902": _reached()}, [])
+    assert len(got) == 1
+    assert got[0].startswith("vm-901: cannot reach even its own router")
 
 
 def test_tailscale_ssh_and_a_missing_address_are_findings() -> None:
@@ -278,9 +288,7 @@ def test_tailscale_ssh_and_a_missing_address_are_findings() -> None:
         "vm-901": _net([22], []),
         "vm-902": _net([22], ["192.0.2.2"], ["100.64.0.2"], True),
     }
-    got = iso.network_findings(
-        nets, {"vm-901": _reached(), "vm-902": _reached()}, [], control=CONTROL
-    )
+    got = iso.network_findings(nets, {"vm-901": _reached(), "vm-902": _reached()}, [])
     assert got == [
         "vm-901: no LAN address was found, so nobody tried to reach it",
         "vm-902: Tailscale SSH is on; it ignores authorized_keys. sudo tailscale set --ssh=false",
@@ -289,7 +297,7 @@ def test_tailscale_ssh_and_a_missing_address_are_findings() -> None:
 
 def test_tailscale_whose_ssh_setting_cannot_be_read_is_a_finding() -> None:
     nets = {"vm-902": _net([22], ["192.0.2.2"], ["100.64.0.2"], None)}
-    got = iso.network_findings(nets, {"vm-902": _reached()}, [], control=CONTROL)
+    got = iso.network_findings(nets, {"vm-902": _reached()}, [])
     assert got == [
         "vm-902: is on the tailnet, but its Tailscale SSH setting is unknown"
     ]
@@ -536,6 +544,7 @@ NET_COMMANDS: dict[str, object] = {
     "ip -j addr": [
         {"ifname": "eth0", "addr_info": [{"local": "192.0.2.2", "scope": "global"}]}
     ],
+    "ip -j route show default": [{"dst": "default", "gateway": "192.0.2.254"}],
     "tailscale debug prefs": {"RunSSH": True},
     "tailscale status --json": {"Self": {"PeerAPIURL": ["http://100.64.0.2:40001"]}},
 }
@@ -545,7 +554,10 @@ def test_net_puts_the_whole_answer_together(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(probe.shutil, "which", lambda _: "/usr/bin/tailscale")
     _commands(monkeypatch, NET_COMMANDS)
     want = {"ports": [22], "lan": ["192.0.2.2"], "tailnet": [], "has_tailscale": True}
-    assert probe.net() == {**want, "run_ssh": True}
+    assert probe.net() == {**want, "run_ssh": True, "router": "192.0.2.254"}
+
+    _commands(monkeypatch, {**NET_COMMANDS, "ip -j route show default": []})
+    assert probe.net()["router"] is None
 
     # tailscaled is down: nothing is known, and the rest still answers
     down = subprocess.CalledProcessError(1, "tailscale")
@@ -674,11 +686,14 @@ class Fleet:
             ("leif@192.0.2.2", "keys"): {"held": [KB], **clean},
             ("leif@192.0.2.1", "net"): _net([22], ["192.0.2.1"]),
             ("leif@192.0.2.2", "net"): _net([22, 9000], ["192.0.2.2"]),
+            ("root@192.0.2.11", "net"): _net(
+                [22, 8006], ["192.0.2.11"], ["100.64.0.11"], False
+            ),
             ("root@192.0.2.11", "pve"): _pve(_guest(901), _guest(902)),
         }
         self.open: set[tuple[str, str, int]] = {
-            ("leif@192.0.2.1", "192.0.2.11", 8006),
-            ("leif@192.0.2.2", "192.0.2.11", 8006),
+            ("leif@192.0.2.1", *ROUTER),
+            ("leif@192.0.2.2", *ROUTER),
         }
 
     def __call__(self, where: str, mode: str, arg: list | None = None) -> object:
@@ -702,7 +717,8 @@ def test_a_closed_fleet_passes_and_says_what_was_tried() -> None:
     findings, notes, summary = _check(Fleet())
     assert findings == []
     assert notes == []
-    assert "2 VMs" in summary
+    # each VM: the other's ports (2 and 1) and the node's two, on two addresses
+    assert "2 VMs asked, 11 connections tried" in summary
     assert "0 approved links" in summary
 
 
@@ -773,6 +789,37 @@ def test_the_other_vms_are_still_checked_when_one_is_down() -> None:
     ]
 
 
+def test_the_proxmox_node_may_not_answer_a_vm() -> None:
+    fleet = Fleet()
+    fleet.open.add(("leif@192.0.2.1", "192.0.2.11", 8006))
+    fleet.open.add(("leif@192.0.2.2", "100.64.0.11", 22))
+    findings, _, summary = _check(fleet)
+    assert findings == [
+        "the Proxmox node: answers vm-901 on port 8006 over the lan (IPv4)",
+        "the Proxmox node: answers vm-902 on port 22 over the tailnet (IPv4)",
+    ]
+    assert "2 VMs" in summary
+
+
+def test_a_node_whose_ports_cannot_be_read_is_a_finding() -> None:
+    fleet = Fleet()
+    fleet.answers[("root@192.0.2.11", "net")] = "no python3"
+    findings, _, _ = _check(fleet)
+    assert findings == ["the Proxmox node: could not be checked: no python3"]
+
+
+def test_a_node_that_lists_no_ssh_port_is_a_finding() -> None:
+    # an empty port list would otherwise leave nothing to try, and pass
+    fleet = Fleet()
+    was = fleet.answers[("root@192.0.2.11", "net")]
+    assert isinstance(was, dict)
+    fleet.answers[("root@192.0.2.11", "net")] = {**was, "ports": []}
+    findings, _, _ = _check(fleet)
+    assert findings == [
+        "the Proxmox node: does not list port 22 as open, though bb just used it"
+    ]
+
+
 def test_proxmox_that_does_not_answer_is_a_finding() -> None:
     fleet = Fleet()
     fleet.answers[("root@192.0.2.11", "pve")] = "permission denied"
@@ -833,15 +880,20 @@ def test_an_inventory_without_the_laptop_is_a_finding() -> None:
     ]
 
 
-def test_a_vm_whose_tailscale_is_down_is_noted() -> None:
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [("leif@192.0.2.2", "vm-902"), ("root@192.0.2.11", "the Proxmox node")],
+)
+def test_a_machine_whose_tailscale_is_down_is_noted(where: str, name: str) -> None:
     fleet = Fleet()
-    was = fleet.answers[("leif@192.0.2.2", "net")]
+    was = fleet.answers[(where, "net")]
     assert isinstance(was, dict)
-    fleet.answers[("leif@192.0.2.2", "net")] = {**was, "has_tailscale": True}
+    down = {"has_tailscale": True, "tailnet": [], "run_ssh": None}
+    fleet.answers[(where, "net")] = {**was, **down}
     findings, notes, _ = _check(fleet)
     assert findings == []
     assert notes == [
-        "vm-902: Tailscale is installed but has no address, so its tailnet side was not tried"
+        f"{name}: Tailscale is installed but has no address, so its tailnet side was not tried"
     ]
 
 
@@ -879,7 +931,7 @@ if where + " down" in answers:
 if " reach" in command:
     import shlex
     rows = json.loads(shlex.split(command)[-1])
-    print(json.dumps([[a, p, "open" if p == 8006 else "silent"] for a, p in rows]))
+    print(json.dumps([[a, p, "open" if p == 53 else "silent"] for a, p in rows]))
 else:
     print(json.dumps(answers[where + " " + command.split()[-1]]))
 """
@@ -922,6 +974,7 @@ def _canned() -> dict:
         "leif@192.0.2.2 keys": {"held": [KB], **clean},
         "leif@192.0.2.1 net": _net([22], ["192.0.2.1"]),
         "leif@192.0.2.2 net": _net([22], ["192.0.2.2"]),
+        "root@192.0.2.11 net": _net([22, 8006], ["192.0.2.11"]),
         "root@192.0.2.11 pve": _pve(_guest(901), _guest(902)),
     }
 
