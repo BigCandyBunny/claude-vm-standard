@@ -22,8 +22,7 @@ whatever `claude-config` says, and the preflight refuses to run when some machin
 never got there.
 
 **Being the orchestrator does not make `bb` the source of truth** — if anything it argues the other
-way, since an edit made on the deployer would otherwise reach ten VMs without crossing a reviewable
-surface. Where work can hide on its way to `origin` is a *list* (`golden_author_hosts`, default
+way, since an edit made on the deployer would otherwise reach every VM without crossing a reviewable surface. Where work can hide on its way to `origin` is a *list* (`golden_author_hosts`, default
 `bb-laptop,localhost`), checked by the deploy, by the preflight, and daily by the estate watchdog.
 It became a list on 2026-08-16, when it had been a single hardcoded `bb-laptop` for long enough that
 the machine actually being edited was invisible: preflight reported ALL PASS about a laptop that had
@@ -162,8 +161,8 @@ That cost a day on 2026-08-16/17. `.22` ran with 4 memory notes where the repo h
 key was `-mnt-projects-trade-flow` (`.16`'s path) and `.22`'s repo is at `~/projects/trade-flow`.
 Both halves were broken: the key was wrong, **and** nothing copied `projects/` to the VMs at all.
 
-The canonical key is now `-home-leif-projects-<repo>` — the real path on `.21`, `.22`, `.24`, `.25`,
-`.30`. Two hosts cannot match it and alias instead:
+The canonical key is now `-home-leif-projects-<repo>` — the real path on every VM. One
+host cannot match it and aliases instead:
 
 | Host | Why it differs | Alias |
 | --- | --- | --- |
@@ -327,8 +326,7 @@ pinning.
 The source of `~/.zshrc` was `<lan>.31` ("infer"), decommissioned in the same work; the repo now
 holds the only copy. It is that host's file minus the duplicated `starship init` and its three
 redundant PATH exports (`~/.zprofile` owns PATH), with two lines guarded: `~/.local/bin/env` and the
-`uvx` completion are absent on the appliance hosts — `.26` (NFS), `.29` (docker/cloudflared) and
-`.30` (n8n) run no Python and have no `uv` by design — and unguarded they print an error on every
+`uvx` completion are absent on a host without `uv`, and unguarded they print an error on every
 interactive shell there. Since 2026-10-21 a third guarded line sources gcloud's zsh completion from
 `/usr/share/google-cloud-sdk/completion.zsh.inc`, which exists only where the apt package
 `google-cloud-cli` is installed (`.22` today); everywhere else it is a no-op.
@@ -337,8 +335,7 @@ interactive shell there. Since 2026-10-21 a third guarded line sources gcloud's 
 
 **It also owns one block of `~/.ssh/config`: the account to use for the control node.** The VMs log
 in as `leif`; `bb` is macOS, where the account is `leifnaess`. So `ssh <lan>.15` from a VM
-offered a user that does not exist there and failed at authentication — measured on `.28`, `.29` and
-`.20` before this landed, and `.29`/`.28` had no `~/.ssh/config` at all. The block is written at the
+offered a user that does not exist there and failed at authentication. The block is written at the
 top of the file, and it is a `Match final`, not a `Host`:
 
 ```
@@ -350,7 +347,7 @@ Match final host <lan>.15,bb,bb.jrc,bb.justresults.no
 
 - `Host <lan>.15` would fire only when that literal string is typed. `final` forces ssh's second
   config pass, which is the only point at which `HostName` substitution has happened — so an alias
-  pointing at the control node is covered too. `vm-420` already has one (`macmini-tunnel`).
+  pointing at the control node is covered too.
 - **First-obtained-value wins in `ssh_config`**, which is why the block goes at BOF. Below an
   existing `User`, it would parse cleanly, change nothing, and read as if it applied. An alias that
   sets its *own* `User` still outranks it — deliberate: a local override should beat an estate
@@ -370,7 +367,7 @@ while broken. The real value is pinned by the cross-playbook agreement check ins
 
 ```bash
 ansible-playbook provision-shell.yml --check --diff   # dry run
-ansible-playbook provision-shell.yml --limit vm-420   # canary, then LOOK at the prompt
+ansible-playbook provision-shell.yml --limit vm-428   # canary, then LOOK at the prompt
 ansible-playbook provision-shell.yml                  # the fleet
 ansible-playbook verify.yml --tags shell              # assert it stayed converged
 ```
@@ -463,9 +460,9 @@ on the PATH.
 
 | Pin | Version | Note |
 | --- | --- | --- |
-| `yazi_version` | 26.9.1 | = the MacMini |
-| `lazygit_version` | 0.65.1 | = the MacMini |
-| `nvim_version` | 0.12.5 | current release; the MacMini is on brew's 0.11.5 |
+| `yazi_version` | 26.9.1 | |
+| `lazygit_version` | 0.65.1 | the MacMini follows brew and is ahead |
+| `nvim_version` | 0.12.5 | the MacMini follows brew and is ahead |
 | `tree_sitter_version` | 0.27.0 | LazyVim lists it for nvim-treesitter |
 
 yazi's optional features come from apt where 24.04 can supply them: `file`, `7zip`,
@@ -481,7 +478,7 @@ copied to each host (with `backup: true`) and then bootstrapped headless with
 The fleet and the MacMini therefore run the same 32 plugins at the same commits. The restore runs
 only when the standard changed or the plugin tree is absent. It goes through
 `ansible/files/lazy_lock.py`, which restores and then compares every plugin's checked-out commit
-with the lock, repeating up to three times until the lock holds — measured on vm-420 on
+with the lock, repeating up to three times until the lock holds — measured on
 2026-09-16: on an empty tree the first restore left `gitsigns.nvim` and `nvim-treesitter` at
 their branch heads with lazy exiting 0, and the second pinned them. lazy's exit code is not the
 verdict; the commit comparison is, and the play asserts it whether or not the restore ran. Mason's language servers install on first interactive launch,
@@ -498,7 +495,7 @@ verify against the fleet.
 
 ```bash
 ansible-playbook provision-devtools.yml --check --diff   # dry run; downloads and the restore are skipped
-ansible-playbook provision-devtools.yml --limit vm-420   # canary, then ssh in and open nvim, yazi, lazygit
+ansible-playbook provision-devtools.yml --limit vm-428   # canary, then ssh in and open nvim, yazi, lazygit
 ansible-playbook provision-devtools.yml                  # the fleet
 ansible-playbook verify.yml --tags devtools              # assert it stayed converged
 ```
@@ -518,7 +515,7 @@ Plan and rollout record: `docs/plans/gh-standard-plan.md`.
 
 **Monthly maintenance also reclaims the Docker build cache** on hosts that have Docker
 (`update.yml`). `builder prune` only — never `system prune -a`, which would delete tagged images no
-container currently runs, and `vm-428` keeps `aios-app:rollback-20260811` precisely so a bad deploy
+container currently runs, and a host may keep a rollback image precisely so a bad deploy
 can be backed out. Added after the watchdog's "disk under 85%" check fired on `vm-428`: one
 `aios --prod` rebuild had left 10.7 GB of build cache, 4.3 GB of it reclaimable and none in use.
 
@@ -548,9 +545,8 @@ to stderr when the tag matches no guest, precisely because an empty fleet is nea
 credential rather than the truth.
 
 Addresses come from a VM's static cloud-init `ipconfig0` where it has one, and otherwise from the
-estate convention that the VMID's last two digits are the IP's last octet (420 → `.20`). The guest
-agent would be a better source, but it is absent on every pre-existing VM — which is why template
-8003 bakes it.
+estate convention that the VMID's last two digits are the IP's last octet (428 → `.28`). The guest
+agent would be a better source, but most VMs predate template 8003, which bakes it.
 
 Since 2026-09-05 template 8003 also sets `ipconfig0=ip=dhcp`, so a fresh clone comes up on the
 network rather than with a dead NIC and an unreachable login. `ip=dhcp` is not a literal address,
@@ -580,19 +576,17 @@ The apt tasks are guarded to `ansible_os_family == "Debian"` rather than run unc
 guest that is not Debian falls through to the rescue and is reported as errored — running one distro's
 patching command on another is a worse outcome than a skipped host.
 
-**vm-326 (`.26`, Omarchy) is not part of the standard** (since 2026-09-25). It is a desktop distro with
-its own update flow, excluded in `inventory/proxmox_tag.py` (`EXCLUDED_VMIDS`) from `linux_vms` — so no
-provisioning, no verify and no monthly patching. The `pacman` branch that patched it from 2026-08-29,
-and the `community.general` collection it needed, were removed with it.
+**A guest can be left out by VMID**: `EXCLUDED_VMIDS` in `inventory/proxmox_tag.py` keeps it out of
+`linux_vms`, so no provisioning, no verify and no monthly patching.
 
 The problem this solves is not out-of-date Ubuntu. Every Ubuntu VM is already on 24.04.4 LTS with
 `unattended-upgrades` enabled and zero security updates pending — that part works. What nothing did
-was **reboot**: on 2026-08-01, `.28`, `.29` and `.23` had `/var/run/reboot-required` set with uptimes
-of six to ten weeks. Kernel and libc patches installed, the old code still running, and `apt`
+was **reboot**: on 2026-08-01, three hosts had `/var/run/reboot-required` set with uptimes of six to
+ten weeks. Kernel and libc patches installed, the old code still running, and `apt`
 reporting nothing outstanding.
 
-`dvlp` hosts reboot automatically when required. `prod` hosts (`vm-225` ai/Hermes, `vm-229`,
-`vm-230`) are **reported, never rebooted unattended** — restart those in a window you choose. Hosts
+`dvlp` hosts reboot automatically when required. `prod` hosts (VMID 2xx) are **reported, never
+rebooted unattended** — restart those in a window you choose. Hosts
 run one at a time so the estate is never all down.
 
 The run always completes and always reports. A host that errors is recorded, not failed: with
@@ -600,19 +594,14 @@ The run always completes and always reports. A host that errors is recorded, not
 silently unpatched. Every host lands in exactly one bucket — patched, rebooted, reboot-still-needed,
 errored, or never-reached.
 
-Unattended running needs passwordless sudo. `bootstrap-sudo.yml` installs it, run once with the
-password it exists to stop needing:
+`bootstrap-sudo.yml` gives the runs the sudo rights they need, once per host:
 
 ```
 ansible-playbook bootstrap-sudo.yml --ask-become-pass
 ```
 
-It grants blanket `NOPASSWD:ALL` rather than a command list, deliberately. Ansible's `become` runs
-`sudo -H -S -n -u root /bin/sh -c '… /usr/bin/python3'`, so the command sudo sees is `/bin/sh`, never
-`apt-get`: a rule naming `apt-get` never matches, and a rule permitting `/bin/sh -c *` is arbitrary
-root while *looking* restricted. The second is worse than the first. This is also not a new privilege
-class — cloud-init already wrote the identical rule on `vm-225`, `vm-421` and `vm-423`; the three
-that lack it are the Gen B hosts cloud-init never touched.
+The play's header explains why the rule has the shape it has: what sudo sees from Ansible is a shell,
+never the program, so a rule naming the program never matches.
 
 The write is guarded by `validate: visudo -cf %s`, which parses a temp copy and refuses to install a
 file that would lock you out, and runs `serial: 1` so a mistake cannot reach the whole estate.
@@ -681,7 +670,7 @@ token, and launchd passes this job the key bb's shell sets (`launchctl setenv`),
 It **asserts a new report file appeared** rather than trusting the exit code. `claude -p` returns 0
 having produced nothing if the command is unrecognised or the session data is unreadable — the same
 vacuous-success shape as the <5-host guard above. `ansible/tests/insights-negative-tests.sh` covers
-it with 5 cases — missing binary, rc=0 with no report, an empty report, a missing report directory,
+it: a missing binary, rc=0 with no report, an empty report, a missing report directory,
 and a positive control proving the runner still accepts a real one.
 
 **It covers the fleet, not just bb.** `/insights` reads only the local `~/.claude/projects`, so
@@ -711,7 +700,7 @@ Hermes then delivers it via a `--no-agent` cron job, where the script's stdout i
 
 ```
 # HERMES_HOME is mandatory here -- see the warning below.
-export HERMES_HOME=/home/leif/projects/hermes
+export HERMES_HOME=<the gateway's home>      # systemctl --user cat hermes-gateway
 cp hermes-insights-digest.sh $HERMES_HOME/scripts/
 hermes cron create '0 8 1,15 * *' --no-agent \
   --script hermes-insights-digest.sh --deliver telegram:<chat_id> --name 'Insights digest'
@@ -719,8 +708,7 @@ hermes cron create '0 8 1,15 * *' --no-agent \
 
 > **`HERMES_HOME` differs between the CLI and the gateway, and nothing warns you.** The `hermes`
 > CLI defaults to `~/.hermes`; the gateway's systemd unit sets
-> `HERMES_HOME=/home/leif/projects/hermes`, which is where the real `config.yaml`, `.env` and
-> `cron/jobs.json` live. A plain `hermes cron create` therefore writes the job into a **second,
+> its own, which is where the real configuration and job store live. A plain `hermes cron create` therefore writes the job into a **second,
 > otherwise-empty job store that the gateway never reads** — the job is listed, looks healthy, and
 > never runs. Always export `HERMES_HOME` first, and confirm with `hermes cron list` that the three
 > pre-existing jobs appear alongside the new one. If you only see your own job, you are writing to
@@ -750,8 +738,8 @@ side announces its own absence rather than trusting bb's exit code.
 
 ### The estate watchdog
 
-`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts 40 things across four
-hosts, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
+`no.justresults.estate-watchdog` runs on bb at **06:40 Oslo** and asserts some forty things across
+the VMs, GitHub, and justresults.no: every launchd agent's program still exists and last exited 0, the
 backup mirror is fresh, `/health` answers, the Hermes gateway has the **right `HERMES_HOME`** and all its jobs
 present, the weekly fleet verify ran and passed, and no machine is holding standard work GitHub has
 not got. **Disk and backups** (since 2026-12-07, judged in `scripts/disk_check.py`): each fleet VM's
@@ -768,9 +756,9 @@ names its run's start time and its innermost error, so a new failed run is a NEW
 the error repeats. A probe that does not reach its `END` marker is a failure, never a clean host.
 The file is also the watchdog's host list: retiring a VM is one entry removed there.
 
-Added after 2026-12-08: IB Gateway on vm-222 had been down since Sunday's 07:45 auto-restart, no
-check looked at it, and the one vm-222 check, which read the nightly's last `Result`, reported the
-new fault as a three-day-old repeat of a different one because its text had not changed.
+Added because a service had been down for a day with no check looking at it, while the host's one
+check, which read a nightly's last `Result`, reported the new fault as an old repeat: its text had not
+changed.
 
 Deploy it the same way as the insights report. **The agent runs the script straight from this
 checkout** — there is no copy step, so a `git pull` is the whole deploy:
@@ -784,7 +772,7 @@ ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot t
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 20 tests; the weekly verify, both halves
-ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
+ansible/tests/watchdog-findings-tests.sh      # 43 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh         # 26 tests; unpushed standard work, author hosts current, the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
 ansible/tests/claude-version-tests.sh         # 19 tests; the fleet against itself AND against the release
@@ -983,11 +971,11 @@ socket's cores.
 | Group | Source | Used by |
 | --- | --- | --- |
 | `claude_vms` | the `claude_vms` tag | `deploy-claude-standard.yml`, `verify.yml` |
-| `linux_vms` | running, non-template guests with `ostype: l26` | `update.yml` |
+| `linux_vms` | running, non-template guests with `ostype: l26` | `update.yml`, `provision-shell.yml`, `provision-devtools.yml` |
 | `prod` / `dvlp` | the VMID range — 2xx/3xx prod, 4xx dvlp | reboot policy |
 
-Class comes from the VMID range, not the description prefix, because descriptions rot: `vm-420` and
-`vm-421` still read `temp-nfs-ubuntu206`, inherited from template 8001 and never updated. An
+Class comes from the VMID range, not the description prefix, because descriptions rot: a clone
+keeps its template's until someone edits it. An
 unrecognised VMID is classed `other` and therefore never auto-rebooted.
 
 **One group is hand-kept, and it is not a VM.** `inventory/author_hosts.yml` adds `author_hosts`
@@ -999,18 +987,14 @@ a bounded `git fetch` (60 s), a fast-forward proof, then `git merge --ff-only` o
 A feature branch, a divergence, or an incoming path that would overwrite local work (a modified,
 untracked or *ignored* file — git overwrites ignored ones silently) fails loudly, in `--check` too; a sleeping laptop
 prints `WARN … NOT pulled`. It is the deploy's last play: a play whose every host fails ends the
-playbook, so earlier in the order a laptop on the wrong branch cancelled all nine VMs. bb, the other author host, is the control
+playbook, so earlier in the order a laptop on the wrong branch cancelled every VM. bb, the other author host, is the control
 node and pulls its own `~/.claude`. `tests/test_author_hosts.py` runs the play against a fixture
 clone and fails if any other play ever targets `author_hosts`, `bb-laptop` or `all`.
 
-**"The fleet" is nine Linux guests, and the estate is not.** VM **327** (`.27`, name `win`) is
-Windows Server 2025 — `ostype: win11`, OVMF, TPM — and carries neither tag, so it appears in no group
-here and no playbook in this repo has ever addressed it. `proxmox-estate` records it as out of scope
-for Tofu; this line exists because nothing in *this* repo did, and the omission reads as "there is no
-such host" rather than "it is excluded on purpose". It answers SSH on 22 with a host key of its own,
-so a LAN sweep finds it looking exactly like a fleet member. Scope host work to
-`ansible-inventory --graph claude_vms` (or `linux_vms`), never to a /24 or a hand-typed list — the
-hand-typed list is how `.23` went unwatched.
+**Scope host work to the inventory**, `ansible-inventory --graph claude_vms` (or `linux_vms`), never to
+an address range or a hand-typed list. A guest without the tag is in no group and no playbook reaches
+it, and a hand-typed list is how a host once went unwatched. A running guest outside `claude_vms` is a
+finding in the weekly isolation check.
 
 ## Use
 1. Wherever you edit `~/.claude` — the laptop, `bb`, either — **commit and push**. An edit that stays
@@ -1066,8 +1050,8 @@ exemption list.** That repo is an allowlist, so ignoring is its native way of sa
 not in the standard", and an ignored path never reaches the dirty count at all — no special case
 here, and the check keeps its ability to go red for real work. `skills/graphify/` and
 `skills/jmux-control/` went that way on 2026-08-16: 2098 lines of command reference for CLIs
-installed at `~/.local/bin` on bb alone. Committing them would have deployed a skill to ten hosts
-that would pick it up, follow it, and only then discover the binary is absent. The trade is stated
+installed at `~/.local/bin` on bb alone. Committing them would have deployed a skill to every VM,
+which would pick it up, follow it, and only then discover the binary is absent. The trade is stated
 rather than hidden — they are bb-local and unbacked, and if either ever matters it wants its own
 repo.
 
@@ -1115,7 +1099,7 @@ what is a fact about *this machine* or used to be declared in more than one scri
 | `ANSIBLE_PRIVATE_KEY_FILE` | the launchd wrappers, `vm_isolation.py` |
 
 **Nothing that defines the standard for the fleet goes in it.** An unreviewed file on the deployer
-that reaches ten VMs is the hazard the read-only checkout exists to prevent; models and pins live
+that reaches every VM is the hazard the read-only checkout exists to prevent; models and pins live
 in `settings.standard.json`, which is reviewed, deployed and read back. Tokens stay in their
 mode-600 files.
 
@@ -1194,7 +1178,7 @@ scheduled minute, which for 05:30 Monday is most weeks.
 
 ```
 cd ansible && ansible-playbook claude-update.yml          # install/re-assert the cron, update now
-ansible-playbook claude-update.yml --limit vm-420         # one host
+ansible-playbook claude-update.yml --limit vm-428         # one host
 ansible claude_vms -m cron -a "name=claude-update state=absent"   # remove
 ```
 
@@ -1241,16 +1225,17 @@ the network may not be up at login, an inventory under the floor is asked again 
 minutes before it is believed; otherwise `inventory resolved only 0 host(s)` would become the week's
 recorded verdict. A dead Proxmox token still fails, five minutes later than it used to.
 
-Every run writes one line to `~/.vm-verify-status` — `OK 2026-08-16 05:31 · 10 hosts, 0 failed`, or
+Every run writes one line to `~/.vm-verify-status` — `OK 2026-12-12 11:07 · 5 hosts, 0 failed`, or
 `FAIL … verify exited 2; failed: vm-225, vm-229`, naming both the hosts that failed an assertion and
-the hosts that were never reached, because an unreachable host is *unverified*, not passing. The
+the hosts that were never reached, because an unreachable host is *unverified*, not passing. A failure
+of the isolation play, which runs on bb, reads `VM isolation`. The
 file is written on every path out of the script including the refusals: a failed run that wrote
 nothing would be indistinguishable from a job that never fired.
 
-It checks the 23 files of the standard, that every `@~/.claude/house/*` import in `CLAUDE.md`
-resolves, that the 18 **mirrored** files are byte-identical to the golden checkout, that
+It checks that every file of the standard is present, that every `@~/.claude/house/*` import in `CLAUDE.md`
+resolves, that the **mirrored** files are byte-identical to the golden checkout, that
 `permissions` is null, that `settings.json` kept the standard's keys, that the `PostToolUse` hook
-reads stdin rather than `$CLAUDE_TOOL_*`, that all seven tools resolve **in a login zsh**, that
+reads stdin rather than `$CLAUDE_TOOL_*`, that the toolchain resolves **in a login zsh**, that
 `guard.py context` exits 0 — and finally it feeds the hook a malformed `.py` and asserts it comes
 back reformatted. That last check is the only one that writes anything: one file under `/tmp`,
 removed in `always`.
@@ -1275,7 +1260,7 @@ It runs `verify.yml` itself against the fixture rather than a copy of its assert
 cannot drift from what they test.
 
 ```
-ansible/tests/negative-tests.sh    # 16 passed, 0 failed
+ansible/tests/negative-tests.sh    # 27 passed, 0 failed
 ```
 
 Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose
