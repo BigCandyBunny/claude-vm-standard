@@ -24,11 +24,17 @@
 # same plugin tree. Mason's language servers install on first interactive use,
 # as LazyVim does everywhere; the play does not pre-empt that.
 #
+# gh is the exception to the pinning: what is wanted is the current release, so
+# it comes from GitHub's apt repo and the daily unattended-upgrades run keeps it
+# current. 24.04's own gh is 2.45.0, which is what every half-finished setup of
+# that repo installs without complaint; the gh tasks below are ordered and
+# asserted against exactly that. docs/plans/gh-standard-plan.md.
+#
 # Run:      cd ansible && ansible-playbook provision-devtools.yml
 # Dry run:  add --check --diff   (downloads and the restore are skipped by design)
 # One host: add --limit vm-420
 # Canary:   --limit vm-420 first, then ssh in and open nvim, yazi and lazygit.
-- name: Provision yazi, lazygit and LazyVim on every Ubuntu VM
+- name: Provision yazi, lazygit, LazyVim and gh on every Ubuntu VM
   hosts: linux_vms
   gather_facts: true
   # Nothing here reboots or restarts a service, so the fleet can go at once.
@@ -53,6 +59,12 @@
     nvim_sha256: "bce0f56eda1f1b1db6eee8f4133d7a38813ea07933837dd1777411ca384c6875"
     tree_sitter_url: "https://github.com/tree-sitter/tree-sitter/releases/download/v{{ tree_sitter_version }}/tree-sitter-linux-x64.gz"
     tree_sitter_sha256: "20a1f39ec1c45f2211492dcb8881c802b643b554bb196869a29ac3778277fa77"
+
+    # A floor, not a pin: the release current on 2026-12-12. It exists to tell
+    # GitHub's gh from Ubuntu's, and never needs raising for that.
+    gh_min_version: "2.107.0"
+    gh_keyring_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    gh_keyring_sha256: "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
 
     # yazi's optional dependencies that 24.04 can supply, plus gcc for treesitter.
     # `file` is yazi's one hard prerequisite. fd-find installs as `fdfind`; the
@@ -509,6 +521,103 @@
               The restore said: {{ lazy_restore.stdout | default('not run') | trim }}
           when: not ansible_check_mode
 
+        # ---- gh ---------------------------------------------------------------
+        # Last on purpose: a rotated keyring fails here, after the pinned tools.
+        - name: Probe the installed gh
+          ansible.builtin.command: gh --version
+          register: gh_probe
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        # Upstream rotates this key: the file holds the one that expired on
+        # 2026-09-05 and its successor. A changed file fails here on checksum;
+        # check the new key, then move the pin.
+        - name: Install the GitHub CLI signing keyring
+          ansible.builtin.get_url:
+            url: "{{ gh_keyring_url }}"
+            dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+            checksum: "sha256:{{ gh_keyring_sha256 }}"
+            mode: "0644"
+            owner: root
+            group: root
+          become: true
+          register: gh_keyring_dl
+          retries: 3
+          delay: 5
+          until: gh_keyring_dl is succeeded
+
+        # vm-225's hand-made file of 2026-12-12, byte for byte, so that host is
+        # adopted rather than given the repo twice.
+        - name: Add the GitHub CLI apt repo
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/github-cli.list
+            content: |
+              deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main
+            mode: "0644"
+            owner: root
+            group: root
+          become: true
+
+        - name: Ask apt where gh would come from
+          ansible.builtin.command: apt-cache policy gh
+          register: gh_policy
+          changed_when: false
+          check_mode: false
+
+        # The refresh above skips a cache under an hour old, which does not know
+        # this repo yet, and apt would then install 2.45.0 and report success.
+        # Keyed on what apt offers, not on the repo file having changed: a run
+        # that died in between would otherwise never refresh.
+        - name: Refresh the index when apt does not offer GitHub's gh
+          ansible.builtin.apt:
+            update_cache: true
+          become: true
+          register: gh_index
+          retries: 2
+          delay: 10
+          until: gh_index is succeeded
+          when:
+            - "'cli.github.com' not in gh_policy.stdout"
+            - not ansible_check_mode
+
+        - name: Install the current gh
+          ansible.builtin.apt:
+            name: gh
+            state: latest # noqa: package-latest
+          become: true
+
+        # Added to the Ubuntu origins in 50unattended-upgrades, not replacing
+        # them. Validated first: a syntax error here breaks apt on the host.
+        - name: Let unattended-upgrades keep gh current
+          ansible.builtin.copy:
+            dest: /etc/apt/apt.conf.d/52github-cli
+            content: |
+              // Managed by claude-vm-standard, provision-devtools.yml.
+              Unattended-Upgrade::Origins-Pattern { "site=cli.github.com"; };
+            mode: "0644"
+            owner: root
+            group: root
+            validate: apt-config -c %s dump
+          become: true
+
+        - name: Re-probe gh
+          ansible.builtin.command: gh --version
+          register: gh_after
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Assert gh is GitHub's and not Ubuntu's
+          vars:
+            gh_now: "{{ gh_after.stdout | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('0', true) }}"
+          ansible.builtin.assert:
+            that: gh_now is version(gh_min_version, '>=')
+            fail_msg: >-
+              gh still reports "{{ gh_after.stdout_lines | default(['nothing'], true) | first }}"
+              after the install; expected {{ gh_min_version }} or later from cli.github.com.
+          when: not ansible_check_mode
+
         - name: Record what changed on this host
           ansible.builtin.set_fact:
             devtools_ok: true
@@ -519,6 +628,8 @@
             nvim_installed: "{{ (nvim_have != nvim_version) | bool }}"
             nvim_from: "{{ nvim_have }}"
             ts_installed: "{{ (ts_have != tree_sitter_version) | bool }}"
+            gh_from: "{{ (gh_probe.stdout | default('')) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('absent', true) }}"
+            gh_to: "{{ (gh_after.stdout | default('')) | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('not probed', true) }}"
             apt_changed: "{{ apt_deps.changed | bool }}"
             nvim_config_changed: "{{ nvim_config.changed | bool }}"
             lazy_restored: "{{ lazy_restore is not skipped }}"
@@ -564,6 +675,13 @@
       when: hostvars[item].ts_installed | default(false) | bool
       delegate_to: localhost
 
+    - name: Collect each host's gh
+      ansible.builtin.set_fact:
+        gh_hosts: "{{ (gh_hosts | default([])) + [item + ' (' + hostvars[item].gh_from + ' -> ' + hostvars[item].gh_to + ')'] }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: hostvars[item].gh_to is defined
+      delegate_to: localhost
+
     - name: Collect hosts whose apt set changed
       ansible.builtin.set_fact:
         apt_hosts: "{{ (apt_hosts | default([])) + [item] }}"
@@ -600,6 +718,7 @@
           lazygit installed: {{ lazygit_hosts | default(['none']) | join(', ') }} |
           nvim installed: {{ nvim_hosts | default(['none']) | join(', ') }} |
           tree-sitter installed: {{ ts_hosts | default(['none']) | join(', ') }} |
+          gh: {{ gh_hosts | default(['none']) | join(', ') }} |
           apt set changed: {{ apt_hosts | default(['none']) | join(', ') }} |
           LazyVim restored: {{ lazy_hosts | default(['none']) | join(', ') }} |
           ERRORED: {{ errored | default(['none']) | join(' ; ') }} |

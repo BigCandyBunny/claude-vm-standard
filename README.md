@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 560 checks in all:
+playbook, then the suites that need no fleet — 613 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -223,7 +223,9 @@ playbook, then the suites that need no fleet — 560 checks in all:
 | `test_deploy_mcp.py` | the MCP registration: one `mcp_servers` list in deploy and verify, probe-then-add, `--check` names what it would add, verify asserts the URL |
 | `test_verify_sshself_smoke.py` | verify fires `guard.py sshself` on the VM (refuses 127.0.0.1 and its hostname, allows a forwarded port) and finds the `stop` mode; run here against a real and a stale guard |
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
-| `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, and the pin agreement |
+| `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, the pin agreement, and `gh` against stub binaries |
+| `gh-current-tests.sh` | the watchdog's check of bb's own `gh`: a release over 75 days old fails, an unreadable one is not healthy |
+| `test_gh_standard.py` | `gh`: the order that keeps Ubuntu's 2.45.0 out, and the monthly upgrade on bb |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
 | `disk-check-tests.sh` | the watchdog's disk wiring: an unreachable VM or pve fails, one check per pve finding |
@@ -411,7 +413,7 @@ ansible-playbook verify.yml --tags known_hosts                   # assert it sta
 Rollback, per machine: delete `~/.ssh/known_hosts.fleet` and the block marked
 `ANSIBLE MANAGED BLOCK: fleet known hosts`. The users' own `known_hosts` files are never written.
 
-## The dev-tools standard — yazi, lazygit, LazyVim
+## The dev-tools standard — yazi, lazygit, LazyVim, gh
 
 `ansible-playbook provision-devtools.yml` installs `yazi` (with `ya`), `lazygit`, Neovim with the
 LazyVim starter, and `tree-sitter` on every Ubuntu VM, each pinned to one version declared once
@@ -469,6 +471,17 @@ ansible-playbook verify.yml --tags devtools              # assert it stayed conv
 ```
 
 Rollout record: `docs/plans/devtools-rollout-plan.md`.
+
+**`gh` is in the same play and is not pinned**: what is wanted is the current release. Ubuntu
+24.04's archive has 2.45.0 and stays there, so the play adds GitHub's own apt repo (signing keyring
+pinned by sha256), installs `gh` from it, and adds that repo to the `unattended-upgrades` origins in
+`/etc/apt/apt.conf.d/52github-cli`. The daily upgrade run then keeps it current. `gh_min_version`
+is a floor that tells GitHub's build from Ubuntu's. `verify.yml --tags gh` asserts the floor, the
+repo, the origin, and that the installed release is at most 75 days old: GitHub releases every few
+weeks, so an older one means the upgrades have stopped. The other two machines are not this play's.
+The MacMini's `gh` is upgraded by `monthly-update.sh` through brew, with the same 75-day bound in
+the watchdog ("gh on bb"); the laptop's comes with `omarchy-update`, and nothing checks it. Installing `gh` does not log it in: `gh auth login` is interactive, per host.
+Plan and rollout record: `docs/plans/gh-standard-plan.md`.
 
 **Monthly maintenance also reclaims the Docker build cache** on hosts that have Docker
 (`update.yml`). `builder prune` only — never `system prune -a`, which would delete tagged images no

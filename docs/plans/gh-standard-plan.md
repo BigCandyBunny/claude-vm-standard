@@ -1,6 +1,6 @@
 # gh: the current GitHub CLI on every machine
 
-Drafted 2026-12-12. Status: **awaiting approval**. Nothing has been changed on any host.
+Drafted 2026-12-12. Status: **approved 2026-12-12**; outcome in section 6.
 
 ## 1. The failure this closes
 
@@ -41,19 +41,21 @@ GitHub's apt repo, and the daily `unattended-upgrades` run keeps it current. No 
 1. The keyring at `/etc/apt/keyrings/githubcli-archive-keyring.gpg`, pinned by sha256.
 2. The repo at `/etc/apt/sources.list.d/github-cli.list`. Same paths and content as vm-225 has now,
    so that host is adopted rather than given a second entry.
-3. An index refresh **forced when the repo file changed**. The play's existing refresh has
-   `cache_valid_time: 3600`; on a fresh cache it would do nothing, and apt would install 2.45.0 and
-   report success.
+3. An index refresh **forced while apt does not offer `gh` from cli.github.com**. The play's existing
+   refresh has `cache_valid_time: 3600`; on a fresh cache it would do nothing, and apt would install
+   2.45.0 and report success. Keyed on that state and not on the repo file having changed, so a run
+   that dies in between recovers.
 4. `gh` with `state: latest`, then an assert that the installed version is at least 2.107.0.
 5. `/etc/apt/apt.conf.d/52github-cli`, which adds `site=cli.github.com` to the unattended origins.
 
 **`verify.yml --tags devtools`** (weekly, through `vm-verify`): `gh` is at least 2.107.0, apt's
-candidate comes from cli.github.com, and the unattended origin is in `apt-config dump`. It does not
-compare with the newest release, because a Monday run could fall between a release and that day's
-upgrade. So it proves the mechanism is in place, not that the last upgrade ran.
+candidate comes from cli.github.com, the unattended origin is in `apt-config dump`, and the installed
+release is at most 75 days old. It does not compare with the newest release, because a Monday run
+could fall between a release and that day's upgrade. The longest gap in the 60 releases to
+2026-12-10 was 35 days (`gh api repos/cli/cli/releases`), so an older one means upgrades stopped.
 
 **`scripts/monthly-update.sh`**: `HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade gh` for bb, with a
-failure written to the log. Cleanup is off because its autoremove once took the python the launchd
+failure written to the log, and a watchdog check ("gh on bb") with the same 75-day bound. Cleanup is off because its autoremove once took the python the launchd
 jobs pin.
 
 **.16**: no change. pacman already supplies `gh`, and `omarchy-update` brings 2.107.0 when the mirror
@@ -77,7 +79,8 @@ Rollback on a VM: remove the `.list` and `52github-cli`, `apt-get update`, then
 `apt-get install --allow-downgrades gh=2.45.0-1ubuntu0.3` on .22 and .28, or `apt-get remove gh` on
 .24 and .29. vm-225 keeps its hand-made install; remove only `52github-cli`.
 
-Nothing here restarts a service or reboots a host.
+No task restarts a service or reboots a host. A package install does trigger `needrestart`, as the
+daily unattended upgrades already do.
 
 **UNVERIFIED:** that the existing logins on .22 and .28 survive 2.45 to 2.107. Phase 2 tests it on
 vm-428 before vm-222 is touched.

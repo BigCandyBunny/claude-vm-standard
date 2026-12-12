@@ -93,4 +93,16 @@ else
     echo "run finished $(date '+%Y-%m-%d %H:%M:%S %Z')" >>"$LOG"
 fi
 
+# gh on the control node. The VMs get theirs daily through unattended-upgrades;
+# nothing does that for brew. Only on the scheduled run: arguments mean someone
+# is exercising the playbook. Cleanup off, because its autoremove once took the
+# python@ the launchd jobs pin. A failure is logged and leaves $rc alone: the
+# watchdog reads this job's exit code as "the fleet was not patched", and its
+# own "gh on bb" check is what says this one.
+if [[ $# -eq 0 ]]; then
+    if ! HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade gh >>"$LOG" 2>&1; then
+        echo "FAILED: gh was NOT upgraded on the control node" >>"$LOG"
+    fi
+fi
+
 exit $rc
