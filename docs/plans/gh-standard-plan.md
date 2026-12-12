@@ -91,3 +91,16 @@ vm-428 before vm-222 is touched.
 - **vm-224's monthly patching.** `update.yml` stops there on a firefox downgrade: the mozillateam pin
   (priority 1001) wants the PPA's 162.0 in place of the installed snap stub `1:1snap1`, and apt
   refuses a downgrade under `-y`. Daily security updates still run. `gh` does not depend on the fix.
+
+## 6. Outcome, 2026-12-12
+
+| Phase | Result |
+| --- | --- |
+| 1 | `make check` rc=0, 613 checks. Adversary review GO with seven minors, all addressed before any production host. Push and PR wait for Leif |
+| 2 | vm-428 2.45.0 -> 2.107.0. The login survived: `gh api user` answers. Reruns report `changed=0` |
+| 3 | vm-222 2.45.0 -> 2.107.0, login kept; vm-224 and vm-229 absent -> 2.107.0; vm-225 stayed at 2.107.0 and gained the unattended origin. Second run `changed=0` on all four. `verify.yml --tags devtools`: failed=0 on all 5 VMs |
+| 4 | bb 2.106.0 -> 2.107.0 |
+| 5 | **open**: the first release after 2.107.0 has to arrive on the VMs by itself. Until then only the dry run says it will: `unattended-upgrade --dry-run --debug` lists `site=cli.github.com` on all 5 |
+
+Start times of the running system services and containers on the four production VMs were the same
+before and after. Not logged in to `gh`: .16, vm-224, vm-225, vm-229.
