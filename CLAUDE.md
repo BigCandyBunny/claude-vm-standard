@@ -73,8 +73,10 @@ ansible/scripts/disk_check.py      # the watchdog's disk verdicts: VM roots, pve
 ansible/scripts/host_contract.json # each VM's contract: ports, units, timers, containers; also the watchdog's host list; preflight compares it with the inventory
 ansible/scripts/host_contract.py   # builds each host's probe and judges its answer
 ansible/files/purge-caches.sh      # update.yml's monthly uv/apt/journal purge; prints what it freed
+ansible/scripts/vm_isolation.py      # no VM reaches another; verify.yml --tags isolation, weekly; the approved links are in bb's ~/.config/vm-links.json
+ansible/files/isolation_probe.py     # its read-only half, sent to each machine over ssh
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
-ansible/tests/                       # 35 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 36 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -82,7 +84,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 613 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 712 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -114,7 +116,7 @@ ansible/tests/digest-negative-tests.sh                 # 4 tests; the Hermes dig
 ansible/tests/openrouter-credit-tests.sh               # 6 tests; the credit floor, driven offline via an SSH stub
 ansible/tests/disk-check-tests.sh                      # 11 tests; the watchdog's disk wiring, offline via an SSH stub
 ansible/tests/purge-caches-tests.sh                    # 17 tests; the monthly cache purge, against stub binaries
-ansible/tests/vm-verify-tests.sh                       # 19 tests; the weekly verify wrapper + the watchdog's reader
+ansible/tests/vm-verify-tests.sh                       # 20 tests; the weekly verify wrapper + the watchdog's reader
 ansible/tests/watchdog-findings-tests.sh               # 43 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh                  # 26 tests; unpushed standard work, author hosts current, the one machine list
 ansible/tests/preflight-negative-tests.sh              # 19 tests; preflight itself, against fixtures
@@ -132,6 +134,7 @@ python3 -m pytest ansible/tests/test_host_contract.py # 54 tests; each host's co
 ansible/tests/host-contract-tests.sh                   # 11 tests; the contract's wiring into the watchdog
 python3 -m pytest ansible/tests/test_interpreter_pin.py # 3 tests; launchd jobs pin one versioned Homebrew python
 python3 -m pytest ansible/tests/test_fleet_known_hosts.py # 26 tests; the fleet known_hosts builder and its wiring
+python3 -m pytest ansible/tests/test_vm_isolation.py   # 98 tests; keys, reach, Proxmox, the probe, and the play against a stub ssh
 python3 -m pytest ansible/tests/test_gh_standard.py    # 11 tests; gh: the play's order against Ubuntu's 2.45.0, bb's monthly upgrade
 ansible/tests/gh-current-tests.sh                      # 5 tests; the watchdog's "gh on bb": a release grown old
 ```

@@ -232,6 +232,19 @@ else
   bad "red run" "rc=$rc status=$st"
 fi
 
+# --- 11a. the isolation play is named, not its host ------------------------
+# It runs once, on bb, so the recap blames `localhost`. This line is what Leif
+# reads in Telegram, and "failed: localhost" names neither the fault nor a VM.
+make_stubs 10 2 "$RECAP_RED
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0"
+run_wrapper
+st=$(cat "$TMP/.wrapper-status" 2>/dev/null)
+if [[ "$st" == *"vm-229, VM isolation"* && "$st" != *localhost* ]]; then
+  ok "a failed isolation play is called that ($st)"
+else
+  bad "isolation label" "status=$st"
+fi
+
 # --- 11b. rc=0 with a bad recap must still exit non-zero ------------------
 # Ansible does not always signal a bad host through its exit status, and the
 # wrapper used to `exit "$rc"` after writing FAIL to the status file — so the

@@ -1294,3 +1294,37 @@
           ssh on {{ inventory_hostname }} does not read known_hosts.fleet after
           known_hosts; an earlier UserKnownHostsFile in ~/.ssh/config wins
         quiet: true
+
+# No VM reaches another, except over the links in ~/.config/vm-links.json on bb
+# (private: this repo is public). One play on bb rather than one per VM: each
+# question is about a pair, and a VM that failed an earlier play would drop out
+# of this one. tests/test_vm_isolation.py.
+- name: Verify no VM reaches another outside the approved links
+  hosts: "{{ verify_isolation_hosts | default('localhost') }}"
+  connection: local
+  gather_facts: false
+  tags: [isolation]
+  tasks:
+    - name: Ask every VM which keys it accepts and which of the others answer it
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/scripts/vm_isolation.py"
+        stdin: >-
+          {%- set doc = {'claude_vms': {}, 'author_hosts': {}} -%}
+          {%- for group in doc -%}
+          {%- for h in groups[group] | default([]) -%}
+          {%- set _ = doc[group].update({h: {
+                'addr': hostvars[h].ansible_host | default(h),
+                'user': hostvars[h].ansible_user}}) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ doc | to_json }}
+      register: isolation
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert nothing was found
+      ansible.builtin.assert:
+        that: isolation.rc == 0
+        fail_msg: "{{ (isolation.stdout_lines + isolation.stderr_lines) | reject('match', 'ok') | list }}"
+        success_msg: "{{ isolation.stdout_lines }}"

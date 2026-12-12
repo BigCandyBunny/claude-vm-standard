@@ -121,8 +121,10 @@ printf '%s\n' "$out" >>"$LOG"
 # count: `failed` is a broken standard, and `unreachable` means the standard on
 # that host is UNKNOWN — which is the same as unverified, and the reason this
 # job exists. A recap line is `vm-225 : ok=12 changed=0 unreachable=0 failed=1 ...`.
+# `localhost` is the one play that runs on bb, the check that no VM reaches another.
 bad=$(printf '%s\n' "$out" \
         | awk '/failed=[1-9]|unreachable=[1-9]/ {print $1}' \
+        | sed 's/^localhost$/VM isolation/' \
         | paste -sd, - | sed 's/,/, /g')
 
 if [[ $rc -ne 0 || -n "$bad" ]]; then

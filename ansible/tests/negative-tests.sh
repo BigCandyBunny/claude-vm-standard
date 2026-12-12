@@ -51,6 +51,7 @@ run_case() {
   local name="$1" expect="$2" out rc
   out=$(ansible-playbook verify.yml \
           -e verify_hosts=localhost \
+          -e verify_isolation_hosts=none \
           -e "claude_home=$FIXTURE" \
           -e "golden_src=$GOLDEN" \
           -i localhost, -c local 2>&1)
@@ -372,7 +373,7 @@ GOLDEN="$REAL_GOLDEN"
 # 17. The baseline: an intact fixture passes verify outright. Without it every
 #    case above could pass because some check fails on ANY fixture.
 build_fixture
-if ansible-playbook verify.yml -e verify_hosts=localhost -e "claude_home=$FIXTURE" \
+if ansible-playbook verify.yml -e verify_hosts=localhost -e verify_isolation_hosts=none -e "claude_home=$FIXTURE" \
      -e "golden_src=$GOLDEN" -i localhost, -c local >/dev/null 2>&1; then
   printf 'PASS  an intact fixture passes verify end to end\n'; PASS=$((PASS + 1))
 else
