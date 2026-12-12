@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""No VM reaches another, except over the links Leif approved.
+"""No VM reaches the Proxmox node, nor another VM but over the links Leif approved.
 
 The separation is made of keys, a tailnet policy, ufw and the Proxmox firewall,
 each set in its own place. This asks the machines themselves whether it holds:
@@ -7,8 +7,9 @@ each set in its own place. This asks the machines themselves whether it holds:
   keys     no VM, nor the Proxmox node, bb or the laptop, accepts a key a VM
            holds, unless that line is limited to one program (`restrict` and
            `command=`), with forwarding off or held to named loopback ports
-  reach    each VM tries every port the others listen on, over the LAN and the
-           tailnet, IPv4 and IPv6; only the approved links may answer, and they must
+  reach    each VM tries every port the others and the Proxmox node listen on, over
+           the LAN and the tailnet, IPv4 and IPv6; only the approved links may
+           answer, and they must
   Proxmox  every running guest is filtered and in the inventory, so a new VM
            without rules or without its tag is named
   Tailscale SSH is off: it ignores authorized_keys
@@ -18,11 +19,11 @@ repo is public and the list is a map of the estate:
 
   [{"from": "vm-1", "to": "vm-2", "port": 22, "net": "lan", "why": "…"}]
 
-It does not see UDP, a key kept outside ~/.ssh, root's logins on bb and the laptop
-(sudo needs a password there), the ports of a machine that is not a VM, what a
-`command=` program itself allows, or a port a container publishes without a listener
-on the host. It leaves out the port tailscaled opens for its own traffic (Taildrop
-among it): no policy closes that one, and it gives no login.
+It does not see UDP, IPv6 link-local addresses, a key kept outside ~/.ssh, root's
+logins on bb and the laptop (sudo needs a password there), the ports of any other
+machine, what a `command=` program itself allows, or a port a container publishes
+without a listener on the host. It leaves out the port tailscaled opens for its own traffic (Taildrop among
+it): no policy closes that one, and it gives no login.
 
 verify.yml runs it on bb, weekly, with the inventory on stdin. By hand:
 ansible-playbook verify.yml --tags isolation
@@ -47,6 +48,8 @@ from urllib.parse import urlsplit
 PROBE = Path(__file__).resolve().parents[1] / "files" / "isolation_probe.py"
 LINKS = Path.home() / ".config" / "vm-links.json"
 NETS = ("lan", "tailnet")
+NODE = "the Proxmox node"
+DNS = 53  # every VM asks its router for names
 # What an option after `restrict` would hand back.
 REOPENS = {"pty", "port-forwarding", "agent-forwarding", "x11-forwarding", "user-rc"}
 LOOPBACK_PORT = re.compile(r"(localhost|127\.0\.0\.1|\[::1\]):\d+")
@@ -168,11 +171,10 @@ def blind_findings(
     return out
 
 
-def targets_for(
-    source: str, nets: dict[str, dict], links: list[Link], control: tuple[str, int]
-) -> list[list]:
-    """What one VM tries: the control, then every other VM's every port."""
-    out = [list(control)]
+def targets_for(source: str, nets: dict[str, dict], links: list[Link]) -> list[list]:
+    """What one VM tries: its own router, then every other machine's every port."""
+    router = nets[source]["router"]
+    out: list[list] = [[router, DNS]] if router else []
     for vm, net in nets.items():
         if vm == source:
             continue
@@ -186,7 +188,6 @@ def network_findings(
     nets: dict[str, dict],
     reached: dict[str, list[list]],
     links: list[Link],
-    control: tuple[str, int],
 ) -> list[str]:
     out = []
     for vm, net in nets.items():
@@ -205,11 +206,11 @@ def network_findings(
     for source, rows in reached.items():
         answers = {(a, p) for a, p, answer in rows if answer != "silent"}
         # Without this, a VM with no network at all would pass as well isolated.
-        online = control in answers
+        online = (nets[source]["router"], DNS) in answers
         if not online:
             out.append(
-                f"{source}: cannot reach even the Proxmox node, so its silence "
-                "about the other VMs proves nothing"
+                f"{source}: cannot reach even its own router, so its silence "
+                "about the others proves nothing"
             )
         for vm, net in nets.items():
             if vm == source:
@@ -275,7 +276,6 @@ def check(
     url = urlsplit(endpoint)
     if not url.hostname:
         raise ValueError("PROXMOX_VE_ENDPOINT names no host; is .env loaded?")
-    control = (url.hostname, url.port or 8006)
     links = load_links(links_text, list(hosts))
 
     errors: list[str] = []
@@ -311,14 +311,17 @@ def check(
 
     keys = ask_all([*hosts, *author_hosts], "keys")
     node = f"root@{url.hostname}"
-    for name, target in (("this machine", "local"), ("the Proxmox node", node)):
+    for name, target in (("this machine", "local"), (NODE, node)):
         got = ask(name, target, "keys")
         if got is not None:
             keys[name] = got
     vm_keys = {n: k for n, k in keys.items() if n in hosts}
     over_ssh = {n: k for n, k in keys.items() if n != "this machine"}
     nets = ask_all(list(hosts), "net")
-    targets = {n: targets_for(n, nets, links, control) for n in nets}
+    # The node is a target only: what it reaches is not asked.
+    node_net = ask(NODE, node, "net")
+    machines = {**nets, NODE: node_net} if isinstance(node_net, dict) else nets
+    targets = {n: targets_for(n, machines, links) for n in nets}
     reached = ask_all(list(nets), "reach", targets)
     pve = ask("the Proxmox firewall", node, "pve")
 
@@ -328,14 +331,14 @@ def check(
         )
     notes += [
         f"{vm}: Tailscale is installed but has no address, so its tailnet side was not tried"
-        for vm, net in nets.items()
+        for vm, net in machines.items()
         if net["has_tailscale"] and not net["tailnet"]
     ]
     findings = [
         *errors,
-        *blind_findings(over_ssh, nets, list(hosts)),
+        *blind_findings(over_ssh, machines, list(hosts)),
         *key_findings(vm_keys, {n: k["accepts"] for n, k in keys.items()}),
-        *network_findings(nets, reached, links, control),
+        *network_findings(machines, reached, links),
     ]
     if isinstance(pve, dict):
         findings += pve_findings(pve)
@@ -345,9 +348,10 @@ def check(
             for g in pve["guests"]
             if f"vm-{g['vmid']}" not in hosts
         ]
-    tried = sum(len(t) - 1 for t in targets.values())
+    controls = sum(1 for net in nets.values() if net["router"])
+    tried = sum(map(len, targets.values())) - controls
     summary = (
-        f"{len(nets)} VMs asked, {tried} connections tried between them, "
+        f"{len(nets)} VMs asked, {tried} connections tried to each other and the node, "
         f"{len(links)} approved links"
     )
     return findings, notes, summary
