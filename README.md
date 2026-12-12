@@ -207,7 +207,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 613 checks in all:
+playbook, then the suites that need no fleet — 712 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -225,6 +225,7 @@ playbook, then the suites that need no fleet — 613 checks in all:
 | `shell-negative-tests.sh` | the shell play, and the control-node ssh account |
 | `devtools-negative-tests.sh` | the dev-tools play: the LazyVim standard, the lock, the pin agreement, and `gh` against stub binaries |
 | `gh-current-tests.sh` | the watchdog's check of bb's own `gh`: a release over 75 days old fails, an unreadable one is not healthy |
+| `test_vm_isolation.py` | no VM reaches another: the key, reach and Proxmox verdicts, the probe, and the play run against a stub `ssh` |
 | `test_gh_standard.py` | `gh`: the order that keeps Ubuntu's 2.45.0 out, and the monthly upgrade on bb |
 | `digest-negative-tests.sh` | the Hermes digest must never stay silent |
 | `openrouter-credit-tests.sh` | the credit floor, driven offline through an SSH stub |
@@ -412,6 +413,38 @@ ansible-playbook verify.yml --tags known_hosts                   # assert it sta
 
 Rollback, per machine: delete `~/.ssh/known_hosts.fleet` and the block marked
 `ANSIBLE MANAGED BLOCK: fleet known hosts`. The users' own `known_hosts` files are never written.
+
+## No VM reaches another
+
+Production, development and the agent host are separate so that one of them going wrong stays there.
+What separates them is set in four places (SSH keys, the tailnet policy, ufw, the Proxmox firewall),
+and none of them can say whether the whole still holds. `verify.yml --tags isolation`, weekly through
+`vm-verify`, asks the machines:
+
+- **Keys.** No VM, nor the Proxmox node, bb or the laptop, accepts a key a VM holds, unless the line
+  has `restrict` and `command=`. Forwarding stays off, or both `permitopen=` and `permitlisten=` hold
+  it to named loopback ports: the first limits only `-L`, the second only `-R`. Keys are read from
+  the private files on each VM at run time, so nothing is listed here.
+- **Reach.** Each VM tries every TCP port the others listen on at that moment, over the LAN and the
+  tailnet, IPv4 and IPv6. A refusal counts as an answer: the packet got through.
+- **The approved links answer, and nothing else does.** They are in `~/.config/vm-links.json` on bb,
+  mode 600 and not in this repo, because the list is a map of the estate. No file, no check: it fails.
+- **Proxmox filters every running guest**, so a new VM without a rule file, `firewall=1` or its
+  `claude_vms` tag is named.
+- **Tailscale SSH is off.** It ignores `authorized_keys`.
+
+A VM that cannot be asked, that reaches nothing at all (the Proxmox node is the control), or whose
+answer cannot be true (no login key, port 22 not open, not read as root) is a failure. A laptop that
+is away is a note; one that refuses bb is a failure. It does not see UDP, keys kept outside `~/.ssh`,
+root's logins on bb and the laptop, the ports of a machine that is not a VM, what a `command=`
+program itself allows, or the port `tailscaled` opens for its own traffic, which no policy closes.
+
+```bash
+ansible-playbook verify.yml --tags isolation     # about 30 s
+```
+
+A new link is a line in `~/.config/vm-links.json`:
+`{"from": "vm-1", "to": "vm-2", "port": 22, "net": "lan", "why": "…"}`, `net` being `lan` or `tailnet`.
 
 ## The dev-tools standard — yazi, lazygit, LazyVim, gh
 
@@ -750,7 +783,7 @@ ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot that missed 06:40
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
-ansible/tests/vm-verify-tests.sh              # 19 tests; the weekly verify, both halves
+ansible/tests/vm-verify-tests.sh              # 20 tests; the weekly verify, both halves
 ansible/tests/watchdog-findings-tests.sh      # 40 tests; NEW vs REPEAT, and when a repeat can clear
 ansible/tests/authoring-host-tests.sh         # 26 tests; unpushed standard work, author hosts current, the one list
 ansible/tests/agent-coverage-tests.sh         # 4 tests; no scheduled job may go unwatched
@@ -1078,8 +1111,8 @@ what is a fact about *this machine* or used to be declared in more than one scri
 | `GOLDEN_AUTHOR_HOSTS` | deploy, preflight, watchdog — one name where there were three |
 | `FLEET_MIN_HOSTS` | preflight, `vm-verify.sh`, `monthly-update.sh` |
 | `WATCHDOG_CLAUDE_HOSTS` | watchdog |
-| `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_NODE` | `inventory/proxmox_tag.py` |
-| `ANSIBLE_PRIVATE_KEY_FILE` | the launchd wrappers |
+| `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_NODE` | `inventory/proxmox_tag.py`; the endpoint also `vm_isolation.py` |
+| `ANSIBLE_PRIVATE_KEY_FILE` | the launchd wrappers, `vm_isolation.py` |
 
 **Nothing that defines the standard for the fleet goes in it.** An unreviewed file on the deployer
 that reaches ten VMs is the hazard the read-only checkout exists to prevent; models and pins live
