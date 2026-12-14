@@ -206,7 +206,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 712 checks in all:
+playbook, then the suites that need no fleet — 733 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -242,7 +242,7 @@ playbook, then the suites that need no fleet — 712 checks in all:
 | `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
 | `aios-mirror-dir-tests.sh` | one mirror location (`AIOS_MIRROR_DIR`) read by the pull and the watchdog; a missing mirror directory is named, not reported as "no dump" |
 | `watchdog-digest-tests.sh` | the Hermes side of the watchdog: yesterday's report is stale, this morning's is not |
-| `watchdog-golden-cron-tests.sh` | the golden checkout is on `master` and current (a branch with no upstream is named, not garbled); every Hermes cron job is present by name |
+| `watchdog-golden-cron-tests.sh` | the golden checkout is on `master` and current (a branch with no upstream is named, not garbled); every Hermes cron job is present by name; Telegram is connected, as the running gateway reports it |
 
 Exclusions live in `ansible/.ansible-lint`, each named with the condition that would end it —
 never a profile downgrade.

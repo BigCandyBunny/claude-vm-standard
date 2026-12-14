@@ -944,6 +944,62 @@ check_hermes_cron_jobs() {
   fi
 }
 
+# Is Telegram connected, by the gateway's own account. This asked the unit for its
+# interpreter and whether that could import telegram, until a Hermes update on
+# 2026-12-12 quoted ExecStart and pointed it at a launcher: two days red over a
+# working Telegram. gateway_state.json is the live answer, with two ways to lie:
+#   - a restart merges into the old file, so the entry must be written by the
+#     process that is running now;
+#   - a gateway that stopped writing keeps its last state, so the file's 60 s
+#     heartbeat must be fresh. Judged against vm-225's clock, not bb's.
+# The heartbeat comes from a housekeeping thread, so it does not prove the loop
+# that polls Telegram is alive. Hermes's own loop watchdog covers that: it exits a
+# frozen gateway within about 2 minutes, unless gateway.loop_watchdog is false.
+# A drop mid-session reads "retrying", not "connected". The file is Hermes's, not
+# an interface: a format change is a red that names the file.
+check_hermes_telegram() {
+  local answer
+  answer=$("${SSH[@]}" "$VM225" \
+    'echo "$(date +%s) $(systemctl --user show hermes-gateway -p MainPID --value)"
+     cat /home/leif/projects/hermes/gateway_state.json') \
+    || { echo "could not fetch gateway_state.json from vm-225"; return 1; }
+  print -r -- "$answer" | "$PY" -c '
+import json, sys
+from datetime import datetime, timezone
+
+MAX_AGE_MIN = 10
+try:
+    head, _, body = sys.stdin.read().partition("\n")
+    now, pid = (int(x) for x in head.split())
+    state = json.loads(body)
+    tg = state["platforms"].get("telegram")
+    written = datetime.fromisoformat(state["updated_at"]).astimezone(timezone.utc)
+    age = (now - written.timestamp()) / 60
+    if tg is not None:
+        status, writer = tg["state"], tg["writer_pid"]
+        why = tg.get("error_message") or tg.get("error_code")
+except (ValueError, KeyError, TypeError, AttributeError) as e:
+    print(f"cannot read gateway_state.json: {type(e).__name__}: {e}")
+    sys.exit(1)
+
+if pid == 0:
+    fault = "hermes-gateway is not running"
+elif age > MAX_AGE_MIN:
+    fault = f"the gateway stopped updating its state at {written:%Y-%m-%d %H:%M} UTC (it does so every minute)"
+elif tg is None:
+    fault = "the gateway has no telegram adapter"
+elif writer != pid:
+    fault = f"the telegram state is from PID {writer}, the gateway is PID {pid}"
+elif status != "connected":
+    fault = f"telegram is {status}" + (f": {why}" if why else "")
+else:
+    print(f"connected, gateway PID {pid}")
+    sys.exit(0)
+print(fault)
+sys.exit(1)
+'
+}
+
 # --- the weekly fleet verify -----------------------------------------------
 #
 # scripts/vm-verify.sh runs verify.yml every Monday under launchd and leaves one
@@ -1553,17 +1609,7 @@ run_checks() {
   # delivery failed after. Jobs green and the phone silent is the worst shape a
   # failure can take here, because the estate watchdog itself is delivered this
   # way: the alarm and the thing it alarms about share a single point of failure.
-  # Asserting the interpreter can import telegram is the cheap direct check;
-  # the log line catches the case where the import works but the adapter still
-  # failed to construct (bad token, network).
-  check "telegram adapter loaded" "${SSH[@]}" "$VM225" \
-    'py=$(sed -n "s/^ExecStart=\([^ ]*\).*/\1/p" ~/.config/systemd/user/hermes-gateway.service)
-     [ -x "$py" ] || { echo "cannot resolve gateway interpreter from the unit"; exit 1; }
-     "$py" -c "import telegram" 2>/dev/null || { echo "gateway python cannot import telegram"; exit 1; }
-     since=$(systemctl --user show hermes-gateway -p ExecMainStartTimestamp --value)
-     journalctl --user -u hermes-gateway --since "$since" --no-pager 2>/dev/null \
-       | grep -q "adapter creation failed" && { echo "gateway came up with no telegram adapter"; exit 1; }
-     exit 0'
+  check "telegram connected" check_hermes_telegram
   # Deliveries since THIS gateway process started -- a restart is the remediation
   # boundary, so a fixed-and-restarted gateway stops alarming instead of nagging
   # for a day about an outage that is already over.
