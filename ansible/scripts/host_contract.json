@@ -18,9 +18,9 @@
     "vm-225": {
       "octet": 25,
       "user": "leif",
-      "ports": [8443, 8765],
+      "ports": [8443, 8765, 9120],
       "system_units": ["cockpit-tunnel", "ollama", "postgresql@16-main", "tailscaled"],
-      "user_units": ["hermes-gateway", "hermes-dashboard", "hermes-cockpit-shim"],
+      "user_units": ["hermes-gateway", "hermes-cockpit-shim"],
       "containers": ["pgvector-db"]
     },
     "vm-428": {
