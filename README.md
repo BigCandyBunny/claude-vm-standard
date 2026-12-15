@@ -239,6 +239,7 @@ playbook, then the suites that need no fleet — 733 checks in all:
 | `agent-coverage-tests.sh` | every plist this repo ships is watched by the watchdog |
 | `env-file-tests.sh` | the control node's `.env` and LAN prefix: the loader, the loud checks, one name per value, and no `192.168` address outside `docs/` |
 | `watchdog-catchup-tests.sh` | the run after a boot that missed 06:40: the slot decision, the second agent, the network wait |
+| `aios-briefing-tests.sh` | the AIS-OS morning briefing: judged by today's file against the 06:00 slot, a run in progress waited for |
 | `aios-backup-pull-tests.sh` | the backup pull at login: runs at load, waits for the source, fails loudly without it |
 | `aios-mirror-dir-tests.sh` | one mirror location (`AIOS_MIRROR_DIR`) read by the pull and the watchdog; a missing mirror directory is named, not reported as "no dump" |
 | `watchdog-digest-tests.sh` | the Hermes side of the watchdog: yesterday's report is stale, this morning's is not |
@@ -769,6 +770,7 @@ cp ansible/scripts/no.justresults.estate-watchdog-catchup.plist ~/Library/Launch
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.estate-watchdog-catchup.plist
 ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot that missed 06:40
+ansible/tests/aios-briefing-tests.sh          # 15 tests; the morning briefing against its 06:00 slot
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 20 tests; the weekly verify, both halves
@@ -788,6 +790,14 @@ minutes for the network and runs the full watchdog. It is a separate agent becau
 apart. What it does **not** do is make Hermes speak: the digest reads the report at 07:00 UTC only,
 so a catch-up after that hour refreshes the report and the findings state but reaches the phone the
 next morning, if at all.
+
+**The AIS-OS morning briefing** (since 2026-12-15). Its agent passed every check while the briefing
+did not run from 2026-12-12 to -15: bb was off over 06:00 each morning, and `last exit code = 0`
+survives for ever. So `aios briefing` judges the record, `AIS-OS/briefings/<date>.md`, against the
+most recent 06:00 slot: before 06:00 yesterday's file covers it, after 06:00 only today's does. Not an
+age bound, which would pass the first miss. AIS-OS's own `aios-briefing-catchup` agent runs a missed
+briefing at login, alongside this watchdog's catch-up, so a briefing being written is waited for (up
+to ten minutes) rather than reported missed. Both agents are in the watched list.
 
 **What Hermes says when the morning's run did not arrive.** `hermes-watchdog-digest.sh` on vm-225
 calls the report stale once it is more than **6 hours** old (30 until 2026-10-11). A report that

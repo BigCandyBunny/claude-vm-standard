@@ -123,6 +123,7 @@ ansible/tests/preflight-negative-tests.sh              # 19 tests; preflight its
 ansible/tests/insights-negative-tests.sh               # 26 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
 ansible/tests/env-file-tests.sh                        # 40 tests; the control node's .env and LAN prefix, the loader, the checks, no leaked address
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
+ansible/tests/aios-briefing-tests.sh                   # 15 tests; the AIS-OS briefing against its 06:00 slot
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source
 ansible/tests/aios-mirror-dir-tests.sh                 # 15 tests; one mirror location for pull and watchdog; an unmounted mirror is named
 ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
