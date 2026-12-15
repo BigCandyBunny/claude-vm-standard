@@ -126,6 +126,17 @@ OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
 # because a watchdog reading a file nobody writes reports "never run" forever
 # and a wrapper writing a file nobody reads is not wired to anything.
 VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
+# The AIS-OS morning briefing: where it writes briefings/<date>.md, and its
+# launchd slot. The slot is a copy of the Hour/Minute in AIS-OS's
+# infra/launchd/no.justresults.aios-briefing.plist, which lives in another repo and
+# which no test here can read: a change there needs one here, by hand.
+BRIEFINGS="${WATCHDOG_BRIEFINGS:-$HOME/projects/AIS-OS/briefings}"
+BRIEFING_SCHEDULE="${WATCHDOG_BRIEFING_SCHEDULE:-06:00}"
+# How long to wait for a briefing that is being written while this runs (the
+# login race between the two catch-ups), and how often to look. A run takes 1-3
+# minutes, plus the catch-up's own wait for the network.
+BRIEFING_WAIT="${WATCHDOG_BRIEFING_WAIT:-600}"
+BRIEFING_POLL="${WATCHDOG_BRIEFING_POLL:-10}"
 # Last night's bar counts, so the report can say what the nightly ADDED rather
 # than only what exists. A total alone cannot distinguish a healthy estate from
 # one whose ingestion died a month ago.
@@ -240,7 +251,7 @@ AGENT_STATUS_READER=(vm-verify "weekly fleet verify")
 # fires again, so the report owes the reader both the next firing and the way to
 # force one. check_agent's own labels ARE the agent names and need no entry.
 typeset -A REMEDY
-REMEDY=("weekly fleet verify" vm-verify)
+REMEDY=("weekly fleet verify" vm-verify "aios briefing" aios-briefing)
 # An ARRAY, not a string: zsh does not word-split unquoted parameters, so a
 # string here becomes a single command name and every remote check fails for
 # the wrong reason. Caught on the first run, 2026-08-10.
@@ -513,6 +524,51 @@ check_agent() {
     return 0
   fi
   echo "last exit code $rc"
+  return 1
+}
+
+# --- bb: the AIS-OS morning briefing --------------------------------------
+#
+# Oracle: a record, briefings/<date>.md, written by a daily job (06:00), judged
+# against the most recent slot, never against an age bound. A 26 h bound passes
+# a briefing that missed today because yesterday's is 24.6 h old at 06:40, so it
+# would fire only on the second miss. Writer: a machine, and a machine closes
+# the loop (aios-briefing-catchup, at login), so a miss is a FAIL.
+#
+# The briefing missed 2026-12-12 to -15, bb off over 06:00 each morning, and
+# check_agent said ok all four days: `last exit code = 0` survives for ever.
+#
+# At login the briefing's catch-up and the watchdog's catch-up start together,
+# so a briefing being written now is waited for, boundedly, not reported missed.
+
+# The full path, so an editor or a `grep` naming the script is not a run. launchd
+# starts it through its `env bash` shebang, so the path stays in the arguments.
+briefing_running() { pgrep -f "${BRIEFINGS:h}/scripts/morning-briefing.sh" >/dev/null 2>&1; }
+
+# check_aios_briefing [now] — now is for the tests; it defaults to the clock.
+check_aios_briefing() {
+  zmodload zsh/datetime
+  local now="${1:-$EPOCHSECONDS}" slot day f waited=0
+  [[ -d "$BRIEFINGS" ]] || { echo "no briefings directory at $BRIEFINGS"; return 1; }
+  slot=$(SCHEDULE="$BRIEFING_SCHEDULE" last_scheduled_slot "$now")
+  strftime -s day '%Y-%m-%d' "$slot"
+  f="$BRIEFINGS/$day.md"
+
+  while [[ ! -s "$f" ]] && briefing_running && (( waited < BRIEFING_WAIT )); do
+    sleep "$BRIEFING_POLL"
+    waited=$(( waited + BRIEFING_POLL ))
+  done
+  if [[ -s "$f" ]]; then
+    echo "$day.md"
+    return 0
+  fi
+
+  local -a newest=("$BRIEFINGS"/<->-<->-<->.md(N.L+0On))
+  # "No briefing", not "the job did not run": morning-briefing.sh swallows a
+  # failed briefing.py, which leaves the same evidence. The log tells them apart.
+  local msg="no briefing for $day at the $BRIEFING_SCHEDULE slot (newest: ${${newest[1]:-none}:t}; log: ~/Library/Logs/aios-briefing.log)"
+  briefing_running && msg+="; a run is still running after ${BRIEFING_WAIT}s"
+  echo "$msg"
   return 1
 }
 
@@ -1470,10 +1526,11 @@ run_checks() {
   # here, so a scheduled job cannot be added unwatched. claude-update left this
   # list on 2026-09-25: each VM now updates itself from cron, and the upstream
   # lag bound in check_claude_versions is what watches that.
-  for a in claude-insights aios-briefing aios-status-endpoint vm-update \
-           aios-backup-pull estate-watchdog estate-watchdog-catchup vm-verify; do
+  for a in claude-insights aios-briefing aios-briefing-catchup aios-status-endpoint \
+           vm-update aios-backup-pull estate-watchdog estate-watchdog-catchup vm-verify; do
     check "$a" check_agent "$a"
   done
+  check "aios briefing" check_aios_briefing
 
   check "gh on bb" check_gh_current
 

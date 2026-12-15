@@ -76,7 +76,7 @@ ansible/files/purge-caches.sh      # update.yml's monthly uv/apt/journal purge; 
 ansible/scripts/vm_isolation.py      # no VM reaches another; verify.yml --tags isolation, weekly; the approved links are in bb's ~/.config/vm-links.json
 ansible/files/isolation_probe.py     # its read-only half, sent to each machine over ssh
 ansible/scripts/hermes-watchdog-digest.sh  # vm-225 side; decides speak vs stay quiet; stale after 6 h
-ansible/tests/                       # 36 suites in the gate, 3 more in check-fleet
+ansible/tests/                       # 37 suites in the gate, 3 more in check-fleet
 docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 .env.example                         # the keys of bb's gitignored .env; preflight and the watchdog compare
 ```
@@ -84,7 +84,7 @@ docs/PROJECT_CLAUDE_TEMPLATE.md      # the Tier-2 convention
 **The gate is `make check`**, run from the repo root. `.github/workflows/ci.yml` runs it and the
 `guard.py ci` pre-push hook runs it — one list, two callers. It is `lint syntax test`:
 `ansible-lint` (profile `production`), `--syntax-check` on every playbook, then the suites
-that need no fleet — 733 checks. A suite belongs in `check` when it can build its own fixture;
+that need no fleet — 752 checks. A suite belongs in `check` when it can build its own fixture;
 `preflight-negative-tests.sh` was rewritten to fixtures on 2026-08-16 for exactly that reason, and
 before then it was wired into no target and ran nowhere.
 
@@ -123,6 +123,7 @@ ansible/tests/preflight-negative-tests.sh              # 19 tests; preflight its
 ansible/tests/insights-negative-tests.sh               # 26 tests; the insights runner, incl. the fleet transcript pull (real rsync, fixture fleet)
 ansible/tests/env-file-tests.sh                        # 40 tests; the control node's .env and LAN prefix, the loader, the checks, no leaked address
 ansible/tests/watchdog-catchup-tests.sh                # 13 tests; the run after a boot that missed 06:40
+ansible/tests/aios-briefing-tests.sh                   # 19 tests; the AIS-OS briefing against its 06:00 slot
 ansible/tests/aios-backup-pull-tests.sh                # 5 tests; the backup pull at login, and its wait for the source
 ansible/tests/aios-mirror-dir-tests.sh                 # 15 tests; one mirror location for pull and watchdog; an unmounted mirror is named
 ansible/tests/watchdog-digest-tests.sh                 # 8 tests; the Hermes side: a missed morning must be said
