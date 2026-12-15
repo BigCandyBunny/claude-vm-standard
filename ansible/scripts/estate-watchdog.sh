@@ -128,8 +128,8 @@ OR_MIN_CREDIT="${WATCHDOG_OR_MIN_CREDIT:-2}"
 VERIFY_STATUS="${WATCHDOG_VERIFY_STATUS:-$HOME/.vm-verify-status}"
 # The AIS-OS morning briefing: where it writes briefings/<date>.md, and its
 # launchd slot. The slot is a copy of the Hour/Minute in AIS-OS's
-# infra/launchd/no.justresults.aios-briefing.plist, which lives in another repo;
-# tests/aios-briefing-tests.sh pins it at 06:00, so a change there needs one here.
+# infra/launchd/no.justresults.aios-briefing.plist, which lives in another repo and
+# which no test here can read: a change there needs one here, by hand.
 BRIEFINGS="${WATCHDOG_BRIEFINGS:-$HOME/projects/AIS-OS/briefings}"
 BRIEFING_SCHEDULE="${WATCHDOG_BRIEFING_SCHEDULE:-06:00}"
 # How long to wait for a briefing that is being written while this runs (the
@@ -541,7 +541,9 @@ check_agent() {
 # At login the briefing's catch-up and the watchdog's catch-up start together,
 # so a briefing being written now is waited for, boundedly, not reported missed.
 
-briefing_running() { pgrep -f morning-briefing.sh >/dev/null 2>&1; }
+# The full path, so an editor or a `grep` naming the script is not a run. launchd
+# starts it through its `env bash` shebang, so the path stays in the arguments.
+briefing_running() { pgrep -f "${BRIEFINGS:h}/scripts/morning-briefing.sh" >/dev/null 2>&1; }
 
 # check_aios_briefing [now] — now is for the tests; it defaults to the clock.
 check_aios_briefing() {
@@ -562,7 +564,9 @@ check_aios_briefing() {
   fi
 
   local -a newest=("$BRIEFINGS"/<->-<->-<->.md(N.L+0On))
-  local msg="no briefing for $day — the $BRIEFING_SCHEDULE slot was missed (newest: ${${newest[1]:-none}:t})"
+  # "No briefing", not "the job did not run": morning-briefing.sh swallows a
+  # failed briefing.py, which leaves the same evidence. The log tells them apart.
+  local msg="no briefing for $day at the $BRIEFING_SCHEDULE slot (newest: ${${newest[1]:-none}:t}; log: ~/Library/Logs/aios-briefing.log)"
   briefing_running && msg+="; a run is still running after ${BRIEFING_WAIT}s"
   echo "$msg"
   return 1

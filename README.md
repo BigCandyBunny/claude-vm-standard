@@ -206,7 +206,7 @@ make deps         # ansible-galaxy collection install -r ansible/requirements.ym
 ```
 
 `check` is `lint syntax test`: `ansible-lint` at profile `production`, `--syntax-check` on every
-playbook, then the suites that need no fleet — 733 checks in all:
+playbook, then the suites that need no fleet — 752 checks in all:
 
 | Suite | Covers |
 | --- | --- |
@@ -770,7 +770,7 @@ cp ansible/scripts/no.justresults.estate-watchdog-catchup.plist ~/Library/Launch
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/no.justresults.estate-watchdog-catchup.plist
 ansible/scripts/estate-watchdog.sh            # run it once and read the report
 ansible/tests/watchdog-catchup-tests.sh       # 13 tests; the run after a boot that missed 06:40
-ansible/tests/aios-briefing-tests.sh          # 15 tests; the morning briefing against its 06:00 slot
+ansible/tests/aios-briefing-tests.sh          # 19 tests; the morning briefing against its 06:00 slot
 ansible/tests/ci-watchdog-tests.sh            # 5 tests
 ansible/tests/analytics-watchdog-tests.sh     # 8 tests (2 skip without an API key)
 ansible/tests/vm-verify-tests.sh              # 20 tests; the weekly verify, both halves

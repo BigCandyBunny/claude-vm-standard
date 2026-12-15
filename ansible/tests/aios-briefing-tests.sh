@@ -49,9 +49,12 @@ for fn in last_scheduled_slot check_aios_briefing; do
 done
 BRIEFING_SCHEDULE=$(sed -n 's/^BRIEFING_SCHEDULE="${WATCHDOG_BRIEFING_SCHEDULE:-\([0-9:]*\)}".*/\1/p' "$WATCHDOG" | head -1)
 [[ "$BRIEFING_SCHEDULE" == "06:00" ]] \
-  && ok "the briefing slot is declared as 06:00, the AIS-OS plist's time" \
+  && ok "the briefing slot defaults to 06:00" \
   || bad "briefing slot" "declared as '${BRIEFING_SCHEDULE}'"
 BRIEFING_SCHEDULE=06:00
+# The watchdog's own slot, as in production: the briefing check must not judge
+# against it (see the 06:20 case).
+SCHEDULE=06:40
 
 BRIEFINGS="$TMP/briefings"
 BRIEFING_WAIT=2
@@ -89,6 +92,17 @@ reset; brief 2026-12-14
 expect "yesterday's 06:01 briefing does not cover today's slot" "2026-12-15 06:40" 1 \
   "no briefing for 2026-12-15"
 
+# Between the briefing's slot and the watchdog's: today's slot is the one.
+reset; brief 2026-12-14
+expect "at 06:20 the briefing's slot, not the watchdog's 06:40, is judged" \
+  "2026-12-15 06:20" 1 "no briefing for 2026-12-15"
+
+# The newest NON-EMPTY dated file is named, and the log is pointed at, because
+# a run whose briefing.py failed leaves the same evidence as a run that never was.
+reset; brief 2026-12-10; brief 2026-12-12; : >"$BRIEFINGS/2026-12-13.md"
+expect "the newest non-empty briefing is named" "2026-12-15 10:12" 1 "newest: 2026-12-12.md"
+expect "the failure points at the job's log" "2026-12-15 10:12" 1 "aios-briefing.log"
+
 # --- 2. before the slot, yesterday's slot is the one ------------------------
 reset; brief 2026-12-14
 expect "before 06:00, yesterday's briefing covers the last slot" "2026-12-15 05:30" 0 \
@@ -120,7 +134,10 @@ expect "no briefings directory is a failure, named" "2026-12-15 10:12" 1 \
 reset
 expect "no briefing ever written says none" "2026-12-15 10:12" 1 "newest: none"
 
-# --- 5. wiring ---------------------------------------------------------------
+# --- 5. wiring ---
+grep -q 'pgrep -f "${BRIEFINGS:h}/scripts/morning-briefing.sh"' "$WATCHDOG" \
+  && ok "a run in progress is matched by the script's full path" \
+  || bad "pgrep pattern" "not the full script path"------------------------------------------------------------
 grep -q '^  check "aios briefing" check_aios_briefing$' "$WATCHDOG" \
   && ok "run_checks calls the check" || bad "wiring" "run_checks does not call check_aios_briefing"
 grep -q '"aios briefing" aios-briefing' "$WATCHDOG" \
