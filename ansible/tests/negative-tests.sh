@@ -32,7 +32,7 @@ trap cleanup EXIT
 # Build a fixture that would pass every check up to the toolchain probe.
 build_fixture() {
   rm -rf "$FIXTURE"
-  mkdir -p "$FIXTURE"/{house,hooks,skills,agents,commands}
+  mkdir -p "$FIXTURE"/{house,hooks,skills,agents,commands,me}
   cp "$GOLDEN/CLAUDE.md"           "$FIXTURE/CLAUDE.md"
   cp "$GOLDEN/hooks/guard.py"      "$FIXTURE/hooks/guard.py"
   cp "$GOLDEN/statusline-command.sh" "$FIXTURE/statusline-command.sh" 2>/dev/null \
@@ -43,6 +43,7 @@ build_fixture() {
     cp -R "$GOLDEN/skills/$s" "$FIXTURE/skills/$s"
   done
   cp "$GOLDEN"/commands/*.md       "$FIXTURE/commands/"
+  cp "$GOLDEN"/me/*.md             "$FIXTURE/me/"
   cp files/settings.standard.json "$FIXTURE/settings.json"
 }
 
@@ -86,7 +87,18 @@ run_case "missing house module is caught" "Missing from"
 #    that was never deployed. File-presence checks alone would not see this.
 build_fixture
 printf '\n@~/.claude/house/nonexistent.md\n' >>"$FIXTURE/CLAUDE.md"
-run_case "dangling house import is caught" "imports house modules that do not exist"
+run_case "dangling house import is caught" "imports files that do not exist"
+
+# 2b. A dangling import outside house/. Tier 0 imports @~/.claude/me/profile.md
+#     (2026-12-17); a check that resolved only house/ imports passed it unseen.
+build_fixture
+printf '\n@~/.claude/me/nonexistent.md\n' >>"$FIXTURE/CLAUDE.md"
+run_case "dangling import outside house/ is caught" "imports files that do not exist"
+
+# 2c. The profile's long form is not imported, so no import check can see it go.
+build_fixture
+rm -f "$FIXTURE/me/background.md"
+run_case "missing profile long form is caught" "Missing from"
 
 # 3. A missing slash command. /sprint is user-global as of 2026-08-13, and the
 #    SDD workflow every adopting repo's CLAUDE.md describes is unrunnable without

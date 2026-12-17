@@ -63,6 +63,9 @@
       - sdd.md
       - typescript.md
       - verification.md
+    # Tier 0's profile: me/profile.md is imported by CLAUDE.md, me/background.md
+    # is read on demand, so only this list can see the second one go missing.
+    me_files: [background.md, profile.md]
     golden_skills: [adversary, ci-standard, code-challenge, sdd-start, storm-research]
     # Slash commands are MIRRORED (delete: true), so unlike skills/ they get the
     # byte-identical check as well as the presence one. /sprint not existing on a
@@ -92,6 +95,7 @@
     # is all they get here.
     mirrored_files: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py']
                         + house_modules | map('regex_replace', '^', 'house/') | list
+                        + me_files | map('regex_replace', '^', 'me/') | list
                         + golden_commands | map('regex_replace', '^', 'commands/') | list
                         + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
 
@@ -102,6 +106,7 @@
         path: "{{ claude_home }}/{{ item }}"
       loop: "{{ ['CLAUDE.md', 'statusline-command.sh', 'hooks/guard.py', 'settings.json']
                 + house_modules | map('regex_replace', '^', 'house/') | list
+                + me_files | map('regex_replace', '^', 'me/') | list
                 + golden_skills | map('regex_replace', '^', 'skills/') | list
                 + golden_commands | map('regex_replace', '^', 'commands/') | list
                 + golden_agents | map('regex_replace', '^', 'agents/') | list }}"
@@ -118,7 +123,8 @@
           Re-run deploy-claude-standard.yml.
         success_msg: >-
           All {{ standard_files.results | length }} files of the standard present
-          ({{ house_modules | length }} house modules, {{ golden_skills | length }} skills,
+          ({{ house_modules | length }} house modules, {{ me_files | length }} profile files,
+          {{ golden_skills | length }} skills,
           {{ golden_commands | length }} commands, {{ golden_agents | length }} agents).
 
     # A VM is a mirror the deploy writes. vm-222's ~/.claude became a clone of
@@ -144,14 +150,16 @@
     # The failure that started all of this: a project CLAUDE.md imports
     # @~/.claude/house/python.md, and on a host without house/ that import
     # resolves to nothing — no warning, no error, the baseline just gone.
-    - name: Resolve every house import CLAUDE.md names
+    # Every @~/.claude/ import, not only house/: Tier 0 imports me/profile.md
+    # (2026-12-17), and a house-only pattern passed a dangling one unseen.
+    - name: Resolve every ~/.claude import CLAUDE.md names
       ansible.builtin.shell:
         cmd: |
           set -o pipefail
-          grep -o '@~/\.claude/house/[a-z0-9_-]*\.md' {{ claude_home }}/CLAUDE.md \
-            | sed 's|.*/||' | sort -u \
+          grep -o '@~/\.claude/[a-z0-9_/-]*\.md' {{ claude_home }}/CLAUDE.md \
+            | sed 's|^@~/\.claude/||' | sort -u \
             | while read -r f; do
-                [ -f "{{ claude_home }}/house/$f" ] || echo "$f"
+                [ -f "{{ claude_home }}/$f" ] || echo "$f"
               done
         executable: /bin/bash
       register: unresolved_imports
@@ -159,14 +167,14 @@
       check_mode: false
       failed_when: false
 
-    - name: Assert no house import dangles
+    - name: Assert no ~/.claude import dangles
       ansible.builtin.assert:
         that: unresolved_imports.stdout | trim | length == 0
         fail_msg: >-
-          CLAUDE.md on {{ inventory_hostname }} imports house modules that do not exist:
+          CLAUDE.md on {{ inventory_hostname }} imports files that do not exist:
           {{ unresolved_imports.stdout_lines | join(', ') }}.
           These resolve to nothing silently — the host has lost part of its baseline.
-        success_msg: "Every @~/.claude/house/* import in CLAUDE.md resolves."
+        success_msg: "Every @~/.claude/* import in CLAUDE.md resolves."
 
     # ── ...and it is the CURRENT standard, not an old one ────────────────────
     # Present is not the same as current, and until 2026-08-05 nothing here
