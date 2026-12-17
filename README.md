@@ -34,6 +34,7 @@ over the summer; nothing but this paragraph said so, and it stopped being true s
 | Tier | Where | What |
 | --- | --- | --- |
 | 0 | `~/.claude/CLAUDE.md` | who Leif is / how he works — loads everywhere |
+| 0 | `~/.claude/me/*.md` | the user profile: `profile.md` imported by Tier 0, `background.md` read on demand |
 | 1 | `~/.claude/house/*.md` | how we build — pulled in by `@`-import, one canonical copy |
 | 2 | `<repo>/CLAUDE.md` | repo specifics + **explicit** deviations |
 
@@ -43,6 +44,8 @@ imports **nothing at all** on a machine without `house/`, and says so nowhere. S
 
 ## What it deploys (into each VM's `~/.claude/`)
 - `CLAUDE.md` — Tier 0, backed up on every change.
+- `me/` — Tier 0's user profile, **mirrored**. Its content lives in the private `claude-config`,
+  never in this public repo; this repo only names the files.
 - `house/` — Tier 1, **mirrored** (`delete: true`, so removals propagate).
 - `hooks/guard.py` — the enforcement engine, mirrored.
 - `skills/` — the user-global set (`adversary`, `ci-standard`, `code-challenge`, `sdd-start`,
@@ -1242,8 +1245,8 @@ of the isolation play, which runs on bb, reads `VM isolation`. The
 file is written on every path out of the script including the refusals: a failed run that wrote
 nothing would be indistinguishable from a job that never fired.
 
-It checks that every file of the standard is present, that every `@~/.claude/house/*` import in `CLAUDE.md`
-resolves, that the **mirrored** files are byte-identical to the golden checkout, that
+It checks that every file of the standard is present, that every `@~/.claude/*` import in `CLAUDE.md`
+resolves (house modules and the `me/` profile), that the **mirrored** files are byte-identical to the golden checkout, that
 `permissions` is null, that `settings.json` kept the standard's keys, that the `PostToolUse` hook
 reads stdin rather than `$CLAUDE_TOOL_*`, that the toolchain resolves **in a login zsh**, that
 `guard.py context` exits 0 — and finally it feeds the hook a malformed `.py` and asserts it comes
@@ -1270,7 +1273,7 @@ It runs `verify.yml` itself against the fixture rather than a copy of its assert
 cannot drift from what they test.
 
 ```
-ansible/tests/negative-tests.sh    # 27 passed, 0 failed
+ansible/tests/negative-tests.sh    # 30 passed, 0 failed
 ```
 
 Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose

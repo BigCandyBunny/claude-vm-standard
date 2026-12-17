@@ -378,6 +378,7 @@
       loop:
         - "{{ claude_home }}"
         - "{{ claude_home }}/house"
+        - "{{ claude_home }}/me"
         - "{{ claude_home }}/hooks"
         - "{{ claude_home }}/skills"
         - "{{ claude_home }}/agents"
@@ -388,6 +389,19 @@
         dest: "{{ claude_home }}/CLAUDE.md"
         mode: "0644"
         backup: true
+
+    # Tier 0 imports @~/.claude/me/profile.md; without this the import resolves
+    # to nothing on every VM, silently. background.md rides along, read on demand.
+    - name: Tier 0 profile — mirror me/ (removals propagate)
+      ansible.posix.synchronize:
+        src: "{{ golden_src }}/me/"
+        dest: "{{ claude_home }}/me/"
+        delete: true
+        recursive: true
+        # Content decides, not timestamps: a git pull rewrites every mtime.
+        times: false
+        rsync_opts:
+          - "--checksum"
 
     # This is the fix that makes `@~/.claude/house/*.md` imports resolve at all.
     - name: Tier 1 — mirror house/ (removals propagate)
