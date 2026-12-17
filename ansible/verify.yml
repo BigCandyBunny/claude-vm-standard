@@ -151,12 +151,14 @@
     # @~/.claude/house/python.md, and on a host without house/ that import
     # resolves to nothing — no warning, no error, the baseline just gone.
     # Every @~/.claude/ import, not only house/: Tier 0 imports me/profile.md
-    # (2026-12-17), and a house-only pattern passed a dangling one unseen.
+    # (2026-12-17), and a house-only pattern passed a dangling one unseen. The
+    # import runs to whitespace, as Claude Code reads it: a narrower class
+    # (lowercase, no dots) skipped names it could not spell, unchecked.
     - name: Resolve every ~/.claude import CLAUDE.md names
       ansible.builtin.shell:
         cmd: |
           set -o pipefail
-          grep -o '@~/\.claude/[a-z0-9_/-]*\.md' {{ claude_home }}/CLAUDE.md \
+          grep -oE '@~/\.claude/[^[:space:]`)]+' {{ claude_home }}/CLAUDE.md \
             | sed 's|^@~/\.claude/||' | sort -u \
             | while read -r f; do
                 [ -f "{{ claude_home }}/$f" ] || echo "$f"

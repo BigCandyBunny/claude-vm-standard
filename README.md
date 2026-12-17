@@ -1273,7 +1273,7 @@ It runs `verify.yml` itself against the fixture rather than a copy of its assert
 cannot drift from what they test.
 
 ```
-ansible/tests/negative-tests.sh    # 29 passed, 0 failed
+ansible/tests/negative-tests.sh    # 30 passed, 0 failed
 ```
 
 Still worth doing by hand once per host, since no playbook can see it: in a scratch repo whose

@@ -95,6 +95,12 @@ build_fixture
 printf '\n@~/.claude/me/nonexistent.md\n' >>"$FIXTURE/CLAUDE.md"
 run_case "dangling import outside house/ is caught" "imports files that do not exist"
 
+# 2d. A name the old character class could not read: [a-z0-9_/-] stopped at the
+#     uppercase letter and the dot, so this import was never checked at all.
+build_fixture
+printf '\n@~/.claude/me/CV-v1.2.md\n' >>"$FIXTURE/CLAUDE.md"
+run_case "dangling import with uppercase and dots is caught" "imports files that do not exist"
+
 # 2c. The profile's long form is not imported, so no import check can see it go.
 build_fixture
 rm -f "$FIXTURE/me/background.md"
